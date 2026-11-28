@@ -16,30 +16,30 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # windows 64bit
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             artifact: kordite,windows,x64.exe
+            ext: .exe
 
-          # windows 32bit - the whole point of this project
           - os: windows-latest
             target: i686-pc-windows-msvc
             artifact: kordite,windows,x86.exe
+            ext: .exe
 
-          # linux 64bit
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             artifact: kordite,linux,x64
+            ext: ""
 
-          # linux 32bit
           - os: ubuntu-latest
             target: i686-unknown-linux-gnu
             artifact: kordite,linux,x86
+            ext: ""
 
-          # macos
           - os: macos-latest
             target: x86_64-apple-darwin
             artifact: kordite,macos,x64
+            ext: ""
 
     steps:
       - uses: actions/checkout@v4
@@ -49,26 +49,41 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      # slint needs some system libs on linux
-      - name: install linux deps
-        if: runner.os == 'Linux'
+      - name: install linux x64 deps
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
-            libxcb-xfixes0-dev libfontconfig1-dev \
-            gcc-multilib g++-multilib
+            libxcb-xfixes0-dev libfontconfig1-dev
+
+      # 32bit linux needs multilib + cross compile headers
+      - name: install linux x86 deps
+        if: matrix.target == 'i686-unknown-linux-gnu'
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y \
+            gcc-multilib g++-multilib \
+            libxcb1-dev:i386 libxcb-render0-dev:i386 \
+            libxcb-shape0-dev:i386 libxcb-xfixes0-dev:i386 \
+            libfontconfig1-dev:i386 \
+            pkg-config
 
       - name: build
         run: cargo build --release --target ${{ matrix.target }}
+        env:
+          PKG_CONFIG_ALLOW_CROSS: "1"
 
-      - name: rename artifact (unix)
+      # windows uses PowerShell, copy-item instead of cp
+      - name: collect artifact (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Copy-Item "target/${{ matrix.target }}/release/kordite.exe" "${{ matrix.artifact }}"
+
+      - name: collect artifact (unix)
         if: runner.os != 'Windows'
         run: cp target/${{ matrix.target }}/release/kordite ${{ matrix.artifact }}
-
-      - name: rename artifact (windows)
-        if: runner.os == 'Windows'
-        run: cp target/${{ matrix.target }}/release/kordite.exe ${{ matrix.artifact }}
 
       - name: upload artifact
         uses: actions/upload-artifact@v4
@@ -76,7 +91,6 @@ jobs:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}
 
-  # يتشغل بس لما نعمل tag زي v0.1.0
   release:
     name: release
     needs: build
@@ -95,5 +109,3 @@ jobs:
         with:
           files: artifacts/*
           generate_release_notes: true
-          draft: false
-          prerelease: false

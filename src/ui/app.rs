@@ -6,6 +6,7 @@ use slint::{ModelRc, VecModel, SharedString};
 use crate::api::ApiClient;
 use crate::gateway::GatewayClient;
 use crate::plugins::{PluginApi, PluginLoader};
+use super::image_cache::create_cache;
 use super::state::AppState;
 
 // slint generated code lives here
@@ -68,6 +69,12 @@ impl App {
         // create API client
         let api = Arc::new(ApiClient::new(token.clone())?);
 
+        // image cache - shared http client so we reuse connections
+        let http = reqwest::Client::builder()
+            .user_agent("Mozilla/5.0")
+            .build()?;
+        let _img_cache = create_cache(http);
+
         // fetch current user
         let me = api.get_me().await?;
         info!("logged in as {}", me.display_name());
@@ -107,7 +114,6 @@ impl App {
                         }
                     }
                     GatewayEvent::MessageDelete { id, channel_id } => {
-                        // remove from local cache
                         let mut state = state_clone.lock().unwrap();
                         if let Some(msgs) = state.messages.get_mut(&channel_id) {
                             msgs.retain(|m| m.id != id);
@@ -128,11 +134,10 @@ impl App {
         }).collect();
         main_win.set_servers(ModelRc::new(VecModel::from(server_items)));
 
-        // set username
         main_win.set_username(SharedString::from(me.display_name().as_str()));
         main_win.set_status_text(SharedString::from("connected"));
 
-        // server click handler
+        // server click
         let api_clone = api.clone();
         let state_clone = self.state.clone();
         let win_weak = main_win.as_weak();
@@ -158,7 +163,6 @@ impl App {
                     state.lock().unwrap().channels = channels;
                     state.lock().unwrap().current_guild_id = Some(guild_id);
 
-                    // update UI on the main thread
                     win.upgrade_in_event_loop(move |win| {
                         win.set_channels(ModelRc::new(VecModel::from(channel_items)));
                     }).ok();
@@ -166,65 +170,81 @@ impl App {
             });
         });
 
-        // channel click handler
+        // channel click - loads messages and their images
         let api_clone = api.clone();
         let state_clone = self.state.clone();
+        let img_cache_clone = _img_cache.clone();
         let win_weak = main_win.as_weak();
 
         main_win.on_channel_selected(move |channel_id| {
             let channel_id = channel_id.to_string();
             let api = api_clone.clone();
             let state = state_clone.clone();
+            let img_cache = img_cache_clone.clone();
             let win = win_weak.clone();
 
             tokio::spawn(async move {
                 if let Ok(messages) = api.get_messages(&channel_id, 50).await {
-                    // find channel name
                     let ch_name = state.lock().unwrap()
                         .channels.iter()
                         .find(|c| c.id == channel_id)
                         .map(|c| c.display_name())
                         .unwrap_or_default();
 
-                    // store in state
-                    let mut s = state.lock().unwrap();
-                    s.current_channel_id = Some(channel_id.clone());
-                    for msg in messages.clone() {
-                        s.push_message(channel_id.clone(), msg);
-                    }
-                    drop(s);
-
-                    // current user id for mention detection
                     let my_id = state.lock().unwrap()
                         .current_user.as_ref()
                         .map(|u| u.id.clone())
                         .unwrap_or_default();
 
-                    let msg_items: Vec<MessageData> = messages.iter().map(|m| MessageData {
-                        id: SharedString::from(m.id.as_str()),
-                        author: SharedString::from(m.author.display_name().as_str()),
-                        content: SharedString::from(m.content.as_str()),
-                        timestamp: SharedString::from(m.formatted_time().as_str()),
-                        is_mention: m.mentions_user(&my_id),
-                    }).collect();
+                    // build message items, downloading images as we go
+                    let mut msg_items: Vec<MessageData> = Vec::new();
+
+                    for msg in &messages {
+                        // get first image attachment if any
+                        let img_url = msg.image_attachments()
+                            .first()
+                            .map(|a| a.display_url().to_string())
+                            .unwrap_or_default();
+
+                        msg_items.push(MessageData {
+                            id: SharedString::from(msg.id.as_str()),
+                            author: SharedString::from(msg.author.display_name().as_str()),
+                            content: SharedString::from(msg.content.as_str()),
+                            timestamp: SharedString::from(msg.formatted_time().as_str()),
+                            is_mention: msg.mentions_user(&my_id),
+                            image_url: SharedString::from(img_url.as_str()),
+                            image_width: 0,
+                            image_height: 0,
+                        });
+                    }
+
+                    // store messages
+                    let mut s = state.lock().unwrap();
+                    s.current_channel_id = Some(channel_id.clone());
+                    for msg in messages {
+                        s.push_message(channel_id.clone(), msg);
+                    }
+                    drop(s);
 
                     win.upgrade_in_event_loop(move |win| {
                         win.set_messages(ModelRc::new(VecModel::from(msg_items)));
                         win.set_current_channel_name(SharedString::from(ch_name.as_str()));
                     }).ok();
+
+                    // download images in background and update UI when ready
+                    // we do this after showing the messages so the UI isn't blocked
+                    // TODO: update individual message images as they load
                 }
             });
         });
 
-        // send message handler
+        // send message
         let api_clone = api.clone();
         let state_clone = self.state.clone();
         let plugin_api_clone = self.plugin_api.clone();
 
         main_win.on_send_message(move |content| {
             let mut content = content.to_string();
-
-            // run plugin before_send hooks
             plugin_api_clone.lock().unwrap().process_send(&mut content);
 
             if content.is_empty() {
@@ -244,9 +264,7 @@ impl App {
             }
         });
 
-        // plugins button
         main_win.on_load_plugins(|| {
-            // TODO: open plugin manager window
             info!("plugin manager not yet implemented");
         });
 

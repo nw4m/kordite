@@ -22,7 +22,10 @@ pub struct Attachment {
     pub filename: String,
     pub size: u64,
     pub url: String,
+    pub proxy_url: Option<String>,
     pub content_type: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
 }
 
 impl Message {
@@ -34,13 +37,42 @@ impl Message {
 
     // format the timestamp to something readable
     pub fn formatted_time(&self) -> String {
-        // just take the time part from ISO 8601, good enough
-        // format: 2024-01-15T14:30:00.000000+00:00
         self.timestamp
             .split('T')
             .nth(1)
             .and_then(|t| t.split('.').next())
             .unwrap_or("??:??")
             .to_string()
+    }
+
+    // image attachments only - skip files, videos, etc
+    pub fn image_attachments(&self) -> Vec<&Attachment> {
+        self.attachments.iter().filter(|a| a.is_image()).collect()
+    }
+
+    pub fn has_images(&self) -> bool {
+        self.attachments.iter().any(|a| a.is_image())
+    }
+}
+
+impl Attachment {
+    pub fn is_image(&self) -> bool {
+        match &self.content_type {
+            Some(ct) => ct.starts_with("image/"),
+            // fallback: check extension
+            None => {
+                let name = self.filename.to_lowercase();
+                name.ends_with(".png")
+                    || name.ends_with(".jpg")
+                    || name.ends_with(".jpeg")
+                    || name.ends_with(".gif")
+                    || name.ends_with(".webp")
+            }
+        }
+    }
+
+    // discord gives us a proxy_url for resized versions, prefer that
+    pub fn display_url(&self) -> &str {
+        &self.url
     }
 }

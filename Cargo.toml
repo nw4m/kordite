@@ -42,6 +42,12 @@ futures-util = "0.3"
 # flate2 for gateway compression
 flate2 = "1"
 
+# image downloading and decoding for attachments
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+
+# base64 for embedding images in slint
+base64 = "0.22"
+
 [build-dependencies]
 # slint needs this to compile the .slint UI files
 slint-build = "1"
