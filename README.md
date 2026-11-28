@@ -32,8 +32,8 @@ browser DOM plugins won't work, this isn't a browser.
 - [x] send messages
 - [x] real-time events via gateway
 - [x] plugin system (message hooks)
+- [x] image attachments (png, jpg, gif, webp)
 - [ ] voice (not possible without discord's private protocol)
-- [ ] image previews (coming later)
 - [ ] plugin manager UI (coming later)
 
 ## login
