@@ -50,7 +50,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
-            libxcb-xfixes0-dev libfontconfig1-dev
+            libxcb-xfixes0-dev libfontconfig1-dev \
+            libdbus-1-dev
 
       # 32bit: add i386 arch, install everything we need including fontconfig
       - name: install linux x86 deps
@@ -63,6 +64,7 @@ jobs:
             libxcb1-dev:i386 libxcb-render0-dev:i386 \
             libxcb-shape0-dev:i386 libxcb-xfixes0-dev:i386 \
             libfontconfig1-dev:i386 libfontconfig1:i386 \
+            libdbus-1-dev libdbus-1-dev:i386 \
             pkg-config:i386 || true
           # set up pkg-config to find i386 libs
           echo "PKG_CONFIG_ALLOW_CROSS=1" >> $GITHUB_ENV
