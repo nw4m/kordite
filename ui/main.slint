@@ -1,0 +1,463 @@
+// the main window layout
+// tried to keep it looking like discord without being discord
+
+import { Button, LineEdit, ListView, ScrollView } from "std-widgets.slint";
+
+// a single message in the chat
+component MessageItem {
+    in property <string> author;
+    in property <string> content;
+    in property <string> timestamp;
+    in property <bool> is-mention;
+
+    height: 48px;
+
+    Rectangle {
+        x: 0; y: 0; width: parent.width; height: parent.height;
+        background: is-mention ? #3a3250 : transparent;
+        border-radius: 4px;
+
+        HorizontalLayout {
+            padding: 8px;
+            spacing: 8px;
+
+            // avatar placeholder, just a colored circle
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: #5865f2;
+
+                Text {
+                    text: "?";  // placeholder avatar letter
+                    color: white;
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 2px;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: author;
+                        color: #ffffff;
+                        font-size: 13px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: timestamp;
+                        color: #72767d;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Text {
+                    text: content;
+                    color: #dcddde;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+// one server icon in the sidebar
+component ServerIcon {
+    in property <string> name;
+    in property <bool> selected;
+    callback clicked;
+
+    width: 48px;
+    height: 48px;
+
+    TouchArea {
+        clicked => { root.clicked(); }
+
+        Rectangle {
+            border-radius: selected ? 16px : 24px;
+            background: selected ? #5865f2 : #36393f;
+            animate border-radius { duration: 150ms; }
+
+            Text {
+                text: "S";  // placeholder icon letter, rust side will override
+                color: white;
+                font-size: 18px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+// channel item in the list
+component ChannelItem {
+    in property <string> name;
+    in property <bool> selected;
+    in property <bool> has-unread;
+    callback clicked;
+
+    height: 32px;
+
+    TouchArea {
+        clicked => { root.clicked(); }
+
+        Rectangle {
+            background: selected ? #42464d : transparent;
+            border-radius: 4px;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                spacing: 4px;
+
+                Text {
+                    text: "#";
+                    color: has-unread ? #dcddde : #72767d;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: name;
+                    color: has-unread ? #dcddde : #72767d;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    font-weight: has-unread ? 700 : 400;
+                }
+            }
+        }
+    }
+}
+
+// the message we're typing
+component MessageInput {
+    in-out property <string> text <=> input.text;
+    callback submitted(string);
+
+    height: 44px;
+
+    Rectangle {
+        background: #40444b;
+        border-radius: 8px;
+
+        HorizontalLayout {
+            padding: 8px;
+
+            input := LineEdit {
+                placeholder-text: "Message...";
+                font-size: 13px;
+                accepted(text) => {
+                    root.submitted(text);
+                    root.text = "";
+                }
+            }
+        }
+    }
+}
+
+// data structs exposed to rust
+export struct MessageData {
+    id: string,
+    author: string,
+    content: string,
+    timestamp: string,
+    is-mention: bool,
+}
+
+export struct ChannelData {
+    id: string,
+    name: string,
+    has-unread: bool,
+}
+
+export struct ServerData {
+    id: string,
+    name: string,
+}
+
+// login screen, simple and clean
+export component LoginWindow inherits Window {
+    title: "Kordite - Login";
+    width: 400px;
+    height: 500px;
+    background: #202225;
+
+    callback login(string, string);  // token or email+pass
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 16px;
+        padding: 40px;
+
+        Text {
+            text: "Kordite";
+            color: #ffffff;
+            font-size: 32px;
+            font-weight: 700;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: "lightweight discord client";
+            color: #72767d;
+            font-size: 13px;
+            horizontal-alignment: center;
+        }
+
+        Rectangle { height: 16px; }  // spacer
+
+        token-input := LineEdit {
+            placeholder-text: "Token or Email";
+            font-size: 14px;
+        }
+
+        pass-input := LineEdit {
+            placeholder-text: "Password (if using email)";
+            input-type: password;
+            font-size: 14px;
+        }
+
+        Button {
+            text: "Login";
+            clicked => {
+                root.login(token-input.text, pass-input.text);
+            }
+        }
+
+        Text {
+            text: "tip: using a token is more reliable";
+            color: #72767d;
+            font-size: 11px;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+// the main app window
+export component MainWindow inherits Window {
+    title: "Kordite";
+    preferred-width: 940px;
+    preferred-height: 600px;
+    min-width: 600px;
+    min-height: 400px;
+    background: #202225;
+
+    // stuff rust will update
+    in property <[ServerData]> servers;
+    in property <[ChannelData]> channels;
+    in property <[MessageData]> messages;
+    in property <string> current-channel-name: "general";
+    in property <string> username: "";
+    in property <string> status-text: "connecting...";
+
+    // callbacks back to rust
+    callback server-selected(string);
+    callback channel-selected(string);
+    callback send-message(string);
+    callback load-plugins();
+
+    HorizontalLayout {
+        spacing: 0px;
+
+        // server list on the far left
+        Rectangle {
+            width: 72px;
+            background: #202225;
+
+            VerticalLayout {
+                alignment: start;
+                padding: 8px;
+                spacing: 8px;
+
+                // DMs icon at top
+                ServerIcon {
+                    name: "@";
+                    selected: false;
+                    clicked => { root.server-selected("@me"); }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: #36393f;
+                }
+
+                // actual servers, populated from rust
+                for server in root.servers: ServerIcon {
+                    name: server.name;
+                    selected: false;
+                    clicked => { root.server-selected(server.id); }
+                }
+            }
+        }
+
+        // channel list
+        Rectangle {
+            width: 200px;
+            background: #2f3136;
+
+            VerticalLayout {
+                // server name at top
+                Rectangle {
+                    height: 48px;
+                    background: #2f3136;
+                    drop-shadow-blur: 4px;
+                    drop-shadow-color: #00000040;
+
+                    Text {
+                        text: "Channels";
+                        color: #ffffff;
+                        font-size: 14px;
+                        font-weight: 700;
+                        x: 16px;
+                        y: 16px;
+                    }
+                }
+
+                // channel list
+                ScrollView {
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 2px;
+
+                        for channel in root.channels: ChannelItem {
+                            name: channel.name;
+                            has-unread: channel.has-unread;
+                            clicked => { root.channel-selected(channel.id); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // main chat area
+        Rectangle {
+            background: #36393f;
+            horizontal-stretch: 1;
+
+            VerticalLayout {
+                // channel header
+                Rectangle {
+                    height: 48px;
+                    background: #36393f;
+
+                    HorizontalLayout {
+                        padding: 12px;
+                        spacing: 8px;
+
+                        Text {
+                            text: "#";
+                            color: #72767d;
+                            font-size: 18px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.current-channel-name;
+                            color: #ffffff;
+                            font-size: 15px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+
+                        // push status to the right
+                        Rectangle { horizontal-stretch: 1; }
+
+                        Text {
+                            text: root.status-text;
+                            color: #72767d;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                // messages
+                ScrollView {
+                    vertical-stretch: 1;
+
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 2px;
+                        alignment: end;
+
+                        for msg in root.messages: MessageItem {
+                            author: msg.author;
+                            content: msg.content;
+                            timestamp: msg.timestamp;
+                            is-mention: msg.is-mention;
+                        }
+                    }
+                }
+
+                // input box at bottom
+                Rectangle {
+                    height: 68px;
+                    background: #36393f;
+
+                    MessageInput {
+                        y: 12px;
+                        x: 12px;
+                        width: parent.width - 24px;
+                        submitted(text) => { root.send-message(text); }
+                    }
+                }
+            }
+        }
+
+        // right sidebar - user info + plugins button
+        Rectangle {
+            width: 200px;
+            background: #2f3136;
+
+            VerticalLayout {
+                alignment: end;
+                padding: 8px;
+                spacing: 4px;
+
+                Button {
+                    text: "Plugins";
+                    clicked => { root.load-plugins(); }
+                }
+
+                // user info at the bottom
+                Rectangle {
+                    height: 52px;
+                    background: #292b2f;
+                    border-radius: 4px;
+
+                    HorizontalLayout {
+                        padding: 8px;
+                        spacing: 8px;
+
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 16px;
+                            background: #5865f2;
+
+                            Text {
+                                text: root.username == "" ? "?" : "U";  // placeholder avatar letter
+                                color: white;
+                                font-size: 14px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Text {
+                            text: root.username;
+                            color: #dcddde;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

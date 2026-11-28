@@ -1,0 +1,76 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # windows 64bit
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact: kordite-windows-x64.exe
+
+          # windows 32bit - the whole point of this project
+          - os: windows-latest
+            target: i686-pc-windows-msvc
+            artifact: kordite-windows-x86.exe
+
+          # linux 64bit
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            artifact: kordite-linux-x64
+
+          # linux 32bit
+          - os: ubuntu-latest
+            target: i686-unknown-linux-gnu
+            artifact: kordite-linux-x86
+
+          # macos
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            artifact: kordite-macos-x64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      # slint needs some system libs on linux
+      - name: install linux deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libfontconfig1-dev \
+            gcc-multilib g++-multilib  # for 32bit cross compile
+
+      - name: build
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: rename artifact (unix)
+        if: runner.os != 'Windows'
+        run: cp target/${{ matrix.target }}/release/kordite ${{ matrix.artifact }}
+
+      - name: rename artifact (windows)
+        if: runner.os == 'Windows'
+        run: cp target/${{ matrix.target }}/release/kordite.exe ${{ matrix.artifact }}
+
+      - name: upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}

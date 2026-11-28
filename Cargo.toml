@@ -1,0 +1,59 @@
+[package]
+name = "kordite"
+version = "0.1.0"
+edition = "2021"
+# 32-bit friendly, no fancy runtime bullshit
+authors = ["kordite contributors"]
+description = "lightweight discord client for potato computers"
+
+[dependencies]
+# async runtime - tokio but only what we need, no bloat
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs"] }
+
+# http requests to discord api
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+# websocket for the gateway (real-time events)
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
+
+# json parsing, discord sends a lot of json
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# the gui, light and works on win7
+slint = "1"
+
+# logging, simple and fast
+log = "0.4"
+env_logger = "0.11"
+
+# error handling, less boilerplate
+anyhow = "1"
+
+# time stuff for messages
+chrono = { version = "0.4", features = ["serde"] }
+
+# async trait support
+async-trait = "0.1"
+
+# futures utilities
+futures-util = "0.3"
+
+# flate2 for gateway compression
+flate2 = "1"
+
+[build-dependencies]
+# slint needs this to compile the .slint UI files
+slint-build = "1"
+
+[profile.release]
+# squeeze the binary size, old machines have small disks too
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev]
+# faster compile in dev, we don't care about perf when debugging
+opt-level = 0
