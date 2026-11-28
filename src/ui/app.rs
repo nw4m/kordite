@@ -251,6 +251,34 @@ impl App {
             info!("plugin manager - coming soon");
         });
 
+        // wire up the update banner callback - opens browser to release page
+        let update_url_cell: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
+        let update_url_for_cb = update_url_cell.clone();
+        main_win.on_open_update_url(move || {
+            let url = update_url_for_cb.lock().unwrap().clone();
+            if !url.is_empty() {
+                // open in default browser, works on all platforms
+                #[cfg(target_os = "windows")]
+                let _ = std::process::Command::new("cmd").args(["/c", "start", &url]).spawn();
+                #[cfg(target_os = "macos")]
+                let _ = std::process::Command::new("open").arg(&url).spawn();
+                #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+                let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+            }
+        });
+
+        // check for updates in background, show banner if newer version found
+        let win_weak = main_win.as_weak();
+        tokio::spawn(async move {
+            if let Some(info) = crate::updater::check_for_update().await {
+                *update_url_cell.lock().unwrap() = info.url.clone();
+                win_weak.upgrade_in_event_loop(move |win| {
+                    win.set_update_version(SharedString::from(info.new_version.as_str()));
+                    win.set_update_url(SharedString::from(info.url.as_str()));
+                }).ok();
+            }
+        });
+
         main_win.run()?;
         Ok(())
     }

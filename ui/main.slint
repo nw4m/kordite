@@ -322,11 +322,14 @@ export component MainWindow inherits Window {
     in property <string> user-letter: "?";
     in property <string> status-text;
     in property <bool> connected;
+    in property <string> update-version: "";   // empty = no update available
+    in property <string> update-url: "";
     
     callback server-selected(string);
     callback channel-selected(string);
     callback send-message(string);
     callback load-plugins();
+    callback open-update-url();
     
     HorizontalLayout {
         spacing: 0px;
@@ -559,6 +562,51 @@ export component MainWindow inherits Window {
                         width: parent.width - 32px;
                         placeholder: current-channel-name == "" ? "Message..." : "Message #" + current-channel-name;
                         submitted(t) => { root.send-message(t); }
+                    }
+                }
+
+                // update banner - only shows when update-version is set
+                if update-version != "": Rectangle {
+                    height: 36px;
+                    background: #5865f2;
+
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 8px;
+                        spacing: 8px;
+
+                        Text {
+                            text: "⬆ Update available: " + update-version;
+                            color: #ffffff;
+                            font-size: 13px;
+                            font-weight: 600;
+                        }
+
+                        Rectangle { horizontal-stretch: 1; }
+
+                        TouchArea {
+                            width: 80px;
+                            height: 36px;
+                            clicked => { root.open-update-url(); }
+
+                            Rectangle {
+                                x: 4px;
+                                y: 6px;
+                                width: 72px;
+                                height: 24px;
+                                border-radius: 4px;
+                                background: #ffffff;
+
+                                Text {
+                                    text: "Download";
+                                    color: #5865f2;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
                     }
                 }
             }

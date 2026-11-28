@@ -1,6 +1,6 @@
 [package]
 name = "kordite"
-version = "0.1.0"
+version = "0.6.0"
 edition = "2021"
 # 32-bit friendly, no fancy runtime bullshit
 authors = ["kordite contributors"]

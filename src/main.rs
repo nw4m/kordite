@@ -7,6 +7,7 @@ mod gateway;
 mod models;
 mod plugins;
 mod ui;
+mod updater;
 
 use anyhow::Result;
 use log::error;
