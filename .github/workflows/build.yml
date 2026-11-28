@@ -19,27 +19,22 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             artifact: kordite,windows,x64.exe
-            ext: .exe
 
           - os: windows-latest
             target: i686-pc-windows-msvc
             artifact: kordite,windows,x86.exe
-            ext: .exe
 
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             artifact: kordite,linux,x64
-            ext: ""
 
           - os: ubuntu-latest
             target: i686-unknown-linux-gnu
             artifact: kordite,linux,x86
-            ext: ""
 
           - os: macos-latest
             target: x86_64-apple-darwin
             artifact: kordite,macos,x64
-            ext: ""
 
     steps:
       - uses: actions/checkout@v4
@@ -57,25 +52,27 @@ jobs:
             libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
             libxcb-xfixes0-dev libfontconfig1-dev
 
-      # 32bit linux needs multilib + cross compile headers
+      # 32bit: add i386 arch, install everything we need including fontconfig
       - name: install linux x86 deps
         if: matrix.target == 'i686-unknown-linux-gnu'
         run: |
           sudo dpkg --add-architecture i386
-          sudo apt-get update
+          sudo apt-get update -qq
           sudo apt-get install -y \
             gcc-multilib g++-multilib \
             libxcb1-dev:i386 libxcb-render0-dev:i386 \
             libxcb-shape0-dev:i386 libxcb-xfixes0-dev:i386 \
-            libfontconfig1-dev:i386 \
-            pkg-config
+            libfontconfig1-dev:i386 libfontconfig1:i386 \
+            pkg-config:i386 || true
+          # set up pkg-config to find i386 libs
+          echo "PKG_CONFIG_ALLOW_CROSS=1" >> $GITHUB_ENV
+          echo "PKG_CONFIG_PATH=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig" >> $GITHUB_ENV
+          echo "PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig" >> $GITHUB_ENV
+          echo "PKG_CONFIG_SYSROOT_DIR=/" >> $GITHUB_ENV
 
       - name: build
         run: cargo build --release --target ${{ matrix.target }}
-        env:
-          PKG_CONFIG_ALLOW_CROSS: "1"
 
-      # windows uses PowerShell, copy-item instead of cp
       - name: collect artifact (windows)
         if: runner.os == 'Windows'
         shell: pwsh
