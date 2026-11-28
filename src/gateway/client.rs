@@ -5,19 +5,99 @@ use log::{debug, error, info, warn};
 use serde_json::Value;
 use tokio::sync::{mpsc, Mutex};
 use tokio_tungstenite::{connect_async, tungstenite::Message as WsMessage};
-use flate2::read::ZlibDecoder;
-use std::io::Read;
+use flate2::{Decompress, FlushDecompress, Status};
 
 use crate::api::endpoints::GATEWAY_URL;
 use super::events::{GatewayEvent, GatewayPayload, opcodes};
 use super::heartbeat::HeartbeatManager;
 
-// how many events we buffer before the receiver slows us down
 const EVENT_BUFFER: usize = 100;
+
+// discord gateway uses a persistent zlib stream across all messages
+// you CANNOT create a new ZlibDecoder per message - the context carries over
+struct ZlibStream {
+    decompress: Decompress,
+    // raw bytes accumulating until we see the zlib flush marker
+    buf: Vec<u8>,
+    // output buffer reused across calls
+    out: Vec<u8>,
+}
+
+impl ZlibStream {
+    fn new() -> Self {
+        Self {
+            // zlib_header=true because discord sends a zlib header at start
+            decompress: Decompress::new(true),
+            buf: Vec::with_capacity(32 * 1024),
+            out: Vec::with_capacity(32 * 1024),
+        }
+    }
+
+    // feed bytes in, get a message out if the frame is complete
+    // returns None if we don't have a full message yet
+    fn feed(&mut self, data: &[u8]) -> Result<Option<String>> {
+        self.buf.extend_from_slice(data);
+
+        // discord marks end of message with the zlib sync flush suffix
+        // 0x00 0x00 0xFF 0xFF
+        if !self.buf.ends_with(&[0x00, 0x00, 0xFF, 0xFF]) {
+            return Ok(None);
+        }
+
+        self.out.clear();
+        self.out.resize(64 * 1024, 0);
+
+        let mut total_out = 0usize;
+        let mut in_pos = 0usize;
+
+        loop {
+            let before_in = self.decompress.total_in() as usize;
+            let before_out = self.decompress.total_out() as usize;
+
+            // make sure output buffer is big enough
+            if total_out >= self.out.len() {
+                self.out.resize(self.out.len() * 2, 0);
+            }
+
+            let status = self.decompress.decompress(
+                &self.buf[in_pos..],
+                &mut self.out[total_out..],
+                FlushDecompress::Sync,
+            )?;
+
+            let consumed = (self.decompress.total_in() as usize) - before_in;
+            let produced = (self.decompress.total_out() as usize) - before_out;
+
+            in_pos += consumed;
+            total_out += produced;
+
+            match status {
+                Status::Ok => {
+                    // need more output space, loop again
+                    if consumed == 0 && produced == 0 {
+                        break;
+                    }
+                }
+                Status::StreamEnd | Status::BufError => break,
+            }
+
+            if in_pos >= self.buf.len() {
+                break;
+            }
+        }
+
+        self.buf.clear();
+        self.out.truncate(total_out);
+
+        let text = String::from_utf8(self.out.clone())
+            .map_err(|e| anyhow!("gateway sent non-utf8 data: {}", e))?;
+
+        Ok(Some(text))
+    }
+}
 
 pub struct GatewayClient {
     token: String,
-    // last sequence number, needed for resuming sessions
     sequence: Arc<Mutex<Option<u64>>>,
     session_id: Arc<Mutex<Option<String>>>,
 }
@@ -31,8 +111,6 @@ impl GatewayClient {
         }
     }
 
-    // connect and start receiving events
-    // returns a channel receiver, caller reads events from it
     pub async fn connect(&self) -> Result<mpsc::Receiver<GatewayEvent>> {
         let (event_tx, event_rx) = mpsc::channel(EVENT_BUFFER);
         let token = self.token.clone();
@@ -40,7 +118,6 @@ impl GatewayClient {
         let session_id = self.session_id.clone();
 
         tokio::spawn(async move {
-            // retry loop, reconnect on disconnect
             loop {
                 match Self::run_connection(&token, sequence.clone(), session_id.clone(), event_tx.clone()).await {
                     Ok(_) => {
@@ -52,7 +129,6 @@ impl GatewayClient {
                     }
                 }
 
-                // if nobody is listening anymore, stop trying
                 if event_tx.is_closed() {
                     break;
                 }
@@ -73,10 +149,8 @@ impl GatewayClient {
         let (ws_stream, _) = connect_async(GATEWAY_URL).await?;
         let (mut ws_sink, mut ws_stream) = ws_stream.split();
 
-        // channel for the heartbeat task to send through the websocket
         let (send_tx, mut send_rx) = mpsc::channel::<Value>(32);
 
-        // forward outgoing messages to the websocket
         let send_task = tokio::spawn(async move {
             while let Some(payload) = send_rx.recv().await {
                 let text = serde_json::to_string(&payload).unwrap_or_default();
@@ -86,8 +160,8 @@ impl GatewayClient {
             }
         });
 
-        // zlib decompression buffer, discord sends compressed data
-        let mut decompress_buf: Vec<u8> = Vec::new();
+        // one zlib stream per connection, lives until we disconnect
+        let mut zlib = ZlibStream::new();
 
         while let Some(msg) = ws_stream.next().await {
             let msg = msg?;
@@ -95,18 +169,9 @@ impl GatewayClient {
             let text = match msg {
                 WsMessage::Text(t) => t.to_string(),
                 WsMessage::Binary(b) => {
-                    // decompress zlib stream
-                    decompress_buf.extend_from_slice(&b);
-
-                    // zlib stream ends with 0x00 0x00 0xff 0xff
-                    if b.ends_with(&[0x00, 0x00, 0xff, 0xff]) {
-                        let mut decoder = ZlibDecoder::new(&decompress_buf[..]);
-                        let mut out = String::new();
-                        decoder.read_to_string(&mut out)?;
-                        decompress_buf.clear();
-                        out
-                    } else {
-                        continue; // not a full frame yet
+                    match zlib.feed(&b)? {
+                        Some(t) => t,
+                        None => continue, // partial frame, wait for more
                     }
                 }
                 WsMessage::Close(frame) => {
@@ -124,14 +189,12 @@ impl GatewayClient {
                 }
             };
 
-            // update sequence number
             if let Some(s) = payload.s {
                 *sequence.lock().await = Some(s);
             }
 
             match payload.op {
                 opcodes::HELLO => {
-                    // first packet, start heartbeat and identify
                     let interval = payload.d
                         .as_ref()
                         .and_then(|d| d["heartbeat_interval"].as_u64())
@@ -139,53 +202,41 @@ impl GatewayClient {
 
                     info!("gateway hello, heartbeat interval: {}ms", interval);
 
-                    // kick off the heartbeat task
                     let hb = HeartbeatManager::new(interval, sequence.clone());
                     let hb_tx = send_tx.clone();
-                    tokio::spawn(async move {
-                        hb.run(hb_tx).await;
-                    });
+                    tokio::spawn(async move { hb.run(hb_tx).await; });
 
-                    // check if we can resume an old session
                     let sess = session_id.lock().await.clone();
                     let seq = *sequence.lock().await;
 
                     if let (Some(sid), Some(s)) = (sess, seq) {
-                        // try to resume
                         let resume = serde_json::json!({
                             "op": opcodes::RESUME,
-                            "d": {
-                                "token": token,
-                                "session_id": sid,
-                                "seq": s
-                            }
+                            "d": { "token": token, "session_id": sid, "seq": s }
                         });
                         send_tx.send(resume).await.ok();
                     } else {
-                        // fresh identify
                         Self::send_identify(token, &send_tx).await?;
                     }
                 }
 
                 opcodes::HEARTBEAT => {
-                    // discord wants a heartbeat right now
                     let seq = *sequence.lock().await;
                     send_tx.send(serde_json::json!({"op": 1, "d": seq})).await.ok();
                 }
 
                 opcodes::HEARTBEAT_ACK => {
-                    debug!("heartbeat acknowledged");
+                    debug!("heartbeat ack");
                 }
 
                 opcodes::RECONNECT => {
                     info!("discord requested reconnect");
-                    let _ = event_tx.send(GatewayEvent::Reconnect).await;
+                    event_tx.send(GatewayEvent::Reconnect).await.ok();
                     break;
                 }
 
                 opcodes::INVALID_SESSION => {
                     warn!("invalid session, re-identifying...");
-                    // clear saved session so we do a fresh identify
                     *session_id.lock().await = None;
                     *sequence.lock().await = None;
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
@@ -193,12 +244,9 @@ impl GatewayClient {
                 }
 
                 opcodes::DISPATCH => {
-                    // actual event, parse and forward
                     let event_name = payload.t.as_deref().unwrap_or("UNKNOWN");
                     let data = payload.d.unwrap_or(Value::Null);
-
-                    let event = Self::parse_event(event_name, data, &session_id).await;
-                    if let Some(ev) = event {
+                    if let Some(ev) = Self::parse_event(event_name, data, &session_id).await {
                         event_tx.send(ev).await.ok();
                     }
                 }
@@ -218,7 +266,7 @@ impl GatewayClient {
             "op": opcodes::IDENTIFY,
             "d": {
                 "token": token,
-                "intents": 33281,  // guilds + guild messages + direct messages
+                "intents": 33281,
                 "properties": {
                     "os": "windows",
                     "browser": "disco",
@@ -227,7 +275,6 @@ impl GatewayClient {
                 "compress": true
             }
         });
-
         tx.send(identify).await.map_err(|_| anyhow!("send channel closed"))?;
         Ok(())
     }
@@ -245,27 +292,20 @@ impl GatewayClient {
                 info!("gateway ready");
                 Some(GatewayEvent::Ready { user, session_id: sid })
             }
-
             "MESSAGE_CREATE" => {
-                let msg = serde_json::from_value(data).ok()?;
-                Some(GatewayEvent::MessageCreate(msg))
+                serde_json::from_value(data).ok().map(GatewayEvent::MessageCreate)
             }
-
             "MESSAGE_UPDATE" => {
-                // partial update, might be missing fields - we do a best effort parse
-                let msg = serde_json::from_value(data).ok()?;
-                Some(GatewayEvent::MessageUpdate(msg))
+                serde_json::from_value(data).ok().map(GatewayEvent::MessageUpdate)
             }
-
             "MESSAGE_DELETE" => {
                 let id = data["id"].as_str()?.to_string();
                 let channel_id = data["channel_id"].as_str()?.to_string();
                 Some(GatewayEvent::MessageDelete { id, channel_id })
             }
-
             other => {
-                debug!("unhandled dispatch event: {}", other);
-                Some(GatewayEvent::Unknown(other.to_string()))
+                debug!("unhandled dispatch: {}", other);
+                None
             }
         }
     }
