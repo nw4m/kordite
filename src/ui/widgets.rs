@@ -142,14 +142,17 @@ pub fn message_row(ui: &mut Ui, author: &str, timestamp: &str, content: &str, is
     let avatar_size = 36.0;
     let pad = 16.0;
 
-    ui.horizontal(|ui| {
-        ui.set_min_width(ui.available_width());
+    let available_width = ui.available_width();
+
+    // allocate a vertical region so the scroll area knows the full height
+    ui.scope(|ui| {
+        ui.set_max_width(available_width);
 
         // mention: yellow left bar + tinted background
         if is_mention {
             let rect = ui.available_rect_before_wrap();
             ui.painter().rect_filled(
-                rect,
+                Rect::from_min_size(rect.min, vec2(available_width, rect.height())),
                 egui::CornerRadius::ZERO,
                 DiscordTheme::MENTION_BG,
             );
@@ -160,33 +163,40 @@ pub fn message_row(ui: &mut Ui, author: &str, timestamp: &str, content: &str, is
             );
         }
 
-        ui.add_space(pad);
+        ui.horizontal_top(|ui| {
+            ui.add_space(pad);
 
-        // avatar
-        let letter = author.chars().next().unwrap_or('?').to_uppercase().to_string();
-        // pick a color based on first char so same user always gets same color
-        let color = avatar_color(&letter);
-        avatar(ui, &letter, avatar_size, color);
+            // avatar
+            let letter = author.chars().next().unwrap_or('?').to_uppercase().to_string();
+            let color = avatar_color(&letter);
+            avatar(ui, &letter, avatar_size, color);
 
-        ui.add_space(8.0);
+            ui.add_space(8.0);
 
-        ui.vertical(|ui| {
-            // author + timestamp
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(author)
-                    .color(DiscordTheme::TEXT_PRIMARY)
-                    .size(15.0)
-                    .strong());
-                ui.add_space(4.0);
-                ui.label(RichText::new(timestamp)
-                    .color(DiscordTheme::TEXT_DARK)
-                    .size(12.0));
+            // text side - constrain width so content wraps instead of going infinite
+            let text_width = (available_width - pad - avatar_size - 8.0 - pad).max(100.0);
+            ui.vertical(|ui| {
+                ui.set_max_width(text_width);
+
+                // author + timestamp
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(author)
+                        .color(DiscordTheme::TEXT_PRIMARY)
+                        .size(15.0)
+                        .strong());
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(timestamp)
+                        .color(DiscordTheme::TEXT_DARK)
+                        .size(12.0));
+                });
+
+                // message content - wrapped so it never blows out the layout
+                ui.label(RichText::new(content)
+                    .color(DiscordTheme::TEXT_MUTED)
+                    .size(15.0));
             });
 
-            // message content
-            ui.label(RichText::new(content)
-                .color(DiscordTheme::TEXT_MUTED)
-                .size(15.0));
+            ui.add_space(pad);
         });
     });
 

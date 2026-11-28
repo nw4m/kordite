@@ -1,4 +1,4 @@
-use egui::{Color32, Context, CornerRadius, Visuals, Margin};
+use egui::{Color32, Context, CornerRadius, Visuals, Margin, FontData, FontDefinitions, FontFamily};
 
 pub struct DiscordTheme;
 
@@ -24,6 +24,32 @@ impl DiscordTheme {
 }
 
 pub fn apply(ctx: &Context) {
+    // ── fonts ──────────────────────────────────────────────────────────
+    // embed Noto Sans (Latin/Cyrillic/Greek) + Noto Sans Arabic
+    // so channel names, usernames, and messages in any script render correctly
+    let mut fonts = FontDefinitions::default();
+
+    fonts.font_data.insert(
+        "NotoSans".to_owned(),
+        FontData::from_static(include_bytes!("../../assets/NotoSans.ttf")).into(),
+    );
+    fonts.font_data.insert(
+        "NotoSansArabic".to_owned(),
+        FontData::from_static(include_bytes!("../../assets/NotoSansArabic.ttf")).into(),
+    );
+
+    // push both fonts as fallbacks for Proportional and Monospace families
+    // NotoSans first (covers most Latin), then Arabic as fallback
+    if let Some(proportional) = fonts.families.get_mut(&FontFamily::Proportional) {
+        proportional.insert(0, "NotoSans".to_owned());
+        proportional.push("NotoSansArabic".to_owned());
+    }
+    if let Some(monospace) = fonts.families.get_mut(&FontFamily::Monospace) {
+        monospace.push("NotoSans".to_owned());
+        monospace.push("NotoSansArabic".to_owned());
+    }
+
+    ctx.set_fonts(fonts);
     let mut visuals = Visuals::dark();
 
     visuals.window_fill = DiscordTheme::BG_MID;
