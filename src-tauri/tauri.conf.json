@@ -2,7 +2,9 @@
   "productName": "Kordite",
   "version": "0.14.0",
   "identifier": "com.kordite.app",
-  "build": {},
+  "build": {
+    "frontendDist": "../ui"
+  },
   "app": {
     "withGlobalTauri": true,
     "security": {
