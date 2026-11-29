@@ -18,17 +18,14 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             artifact: kordite,windows,x64.exe
-            ext: .exe
 
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             artifact: kordite,linux,x64
-            ext: ""
 
           - os: macos-latest
             target: x86_64-apple-darwin
             artifact: kordite,macos,x64
-            ext: ""
 
     steps:
       - uses: actions/checkout@v4
@@ -42,13 +39,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y             libwebkit2gtk-4.1-dev             libappindicator3-dev             librsvg2-dev             patchelf             libdbus-1-dev             libssl-dev             pkg-config
-
-      - name: install macos deps
-        if: runner.os == 'macOS'
-        run: |
-          # webkit is built-in on macOS, nothing extra needed
-          echo "macOS ready"
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libdbus-1-dev libssl-dev pkg-config
 
       - name: build
         run: cargo build --release --target ${{ matrix.target }} -p kordite
@@ -60,7 +51,7 @@ jobs:
 
       - name: collect artifact (unix)
         if: runner.os != 'Windows'
-        run: cp target/${{ matrix.target }}/release/kordite "${{ matrix.artifact }}"
+        run: cp "target/${{ matrix.target }}/release/kordite" "${{ matrix.artifact }}"
 
       - name: upload artifact
         uses: actions/upload-artifact@v4

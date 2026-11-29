@@ -347,21 +347,21 @@ function renderChannels() {
   // guild channels with category headers
   const TEXT_TYPES = new Set([0, 1, 3, 5]);
   for (const ch of S.channels) {
-    if (ch.channel_type === 4) {
+    if (ch.type === 4) {
       const cat = document.createElement('div');
       cat.className = 'channel-category';
       cat.textContent = ch.name || '';
       channelList.appendChild(cat);
       continue;
     }
-    if (!TEXT_TYPES.has(ch.channel_type)) continue;
+    if (!TEXT_TYPES.has(ch.type)) continue;
 
     const row  = document.createElement('div');
     row.className = 'channel-row' + (ch.id === S.currentChannelId ? ' selected' : '');
 
     const icon = document.createElement('span');
     icon.className = 'ch-icon';
-    icon.textContent = ch.channel_type === 5 ? '📢' : '#';
+    icon.textContent = ch.type === 5 ? '📢' : '#';
 
     const nm = document.createElement('span');
     nm.className = 'ch-name';
@@ -494,11 +494,11 @@ function avatarUrl(userId, hash, size) {
 }
 
 function dmDisplayName(ch) {
-  if (ch.channel_type === 1) {
+  if (ch.type === 1) {
     const r = (ch.recipients || [])[0];
     if (r) return r.global_name || r.username;
   }
-  if (ch.channel_type === 3) {
+  if (ch.type === 3) {
     if (ch.name) return ch.name;
     return (ch.recipients || []).map(r => r.global_name || r.username).join(', ') || 'Group DM';
   }
@@ -506,11 +506,11 @@ function dmDisplayName(ch) {
 }
 
 function dmAvatarUrl(ch) {
-  if (ch.channel_type === 1) {
+  if (ch.type === 1) {
     const r = (ch.recipients || [])[0];
     if (r) return avatarUrl(r.id, r.avatar, 32);
   }
-  if (ch.channel_type === 3 && ch.icon) {
+  if (ch.type === 3 && ch.icon) {
     return `https://cdn.discordapp.com/channel-icons/${ch.id}/${ch.icon}.png?size=32`;
   }
   return letterAvatar(dmDisplayName(ch));
