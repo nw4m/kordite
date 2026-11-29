@@ -583,9 +583,11 @@ html, body {
   color: var(--text-muted);
   line-height: 1.5;
   word-break: break-word;
-  /* RTL support */
+  /* RTL support - browser auto-detects direction per paragraph */
   unicode-bidi: plaintext;
   text-align: start;
+  direction: ltr; /* base direction LTR, plaintext overrides per-paragraph */
+  white-space: pre-wrap;
 }
 
 .msg-content a {
@@ -594,6 +596,28 @@ html, body {
 }
 
 .msg-content a:hover { text-decoration: underline; }
+
+/* Inline image attachments */
+.msg-img-wrap {
+  margin-top: 6px;
+  display: block;
+}
+
+.msg-img {
+  display: block;
+  border-radius: 4px;
+  max-width: 400px;
+  max-height: 300px;
+  width: auto;
+  height: auto;
+  cursor: pointer;
+  object-fit: contain;
+  background: var(--bg-input);
+}
+
+.msg-img:hover {
+  opacity: .9;
+}
 
 .msg-attachment {
   margin-top: 4px;

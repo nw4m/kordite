@@ -430,6 +430,24 @@ function buildMessageEl(msg, lastAuthorId, lastTs) {
   const displayName = msg.member?.nick || msg.author.global_name || msg.author.username;
   const avSrc = avatarUrl(msg.author.id, msg.author.avatar, 40);
 
+  // build attachments HTML - show images inline, files as links
+  const IMAGE_EXT = /\.(png|jpg|jpeg|gif|webp|svg)(\?|$)/i;
+  const IMAGE_CT  = /^image\//i;
+  const attachHtml = (msg.attachments || []).map(a => {
+    const isImg = IMAGE_CT.test(a.content_type || '') || IMAGE_EXT.test(a.url);
+    if (isImg) {
+      const w = a.width  ? Math.min(a.width,  400) : 300;
+      const h = a.height ? Math.min(a.height, 300) : 200;
+      return `<div class="msg-img-wrap">
+        <img class="msg-img" src="${a.url}" alt="${esc(a.filename)}"
+             style="max-width:${w}px;max-height:${h}px"
+             onerror="this.closest('.msg-img-wrap').innerHTML='<div class=msg-attachment>📎 <a href=\\'${a.url}\\' target=\\'_blank\\'>${esc(a.filename)}</a></div>'"
+             loading="lazy">
+      </div>`;
+    }
+    return `<div class="msg-attachment">📎 <a href="${a.url}" target="_blank">${esc(a.filename)}</a></div>`;
+  }).join('');
+
   const el = document.createElement('div');
   el.className = 'message' + (isMention ? ' mention' : '') + (grouped ? ' grouped' : '');
   el.dataset.msgId = msg.id;
@@ -442,10 +460,8 @@ function buildMessageEl(msg, lastAuthorId, lastTs) {
         <span class="msg-author">${esc(displayName)}</span>
         <span class="msg-time">${fmtTime(ts)}</span>
       </div>
-      <div class="msg-content">${fmtContent(msg.content)}</div>
-      ${(msg.attachments || []).map(a =>
-        `<div class="msg-attachment">📎 <a href="${a.url}" target="_blank">${esc(a.filename)}</a></div>`
-      ).join('')}
+      ${msg.content ? `<div class="msg-content">${fmtContent(msg.content)}</div>` : ''}
+      ${attachHtml}
     </div>`;
   return el;
 }
@@ -548,8 +564,6 @@ function fmtContent(text) {
   s = s.replace(/\n/g, '<br>');
   return s;
 }
-
-function emptyState(prefix, name, sub) {
   return `<div class="empty-state">
     <div style="font-size:48px">${prefix === '@' ? '💬' : '#'}</div>
     <h2>${esc(prefix)}${esc(name)}</h2>
