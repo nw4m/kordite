@@ -3,7 +3,7 @@
   "version": "0.14.0",
   "identifier": "com.kordite.app",
   "build": {
-    "frontendDist": "../ui"
+    "frontendDist": "/tmp/kordite-ui"
   },
   "app": {
     "withGlobalTauri": true,
