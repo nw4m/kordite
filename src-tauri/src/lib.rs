@@ -8,6 +8,9 @@ mod state;
 
 use tauri::Manager;
 
+// embed entire frontend at compile time
+static INDEX_HTML: &[u8] = include_bytes!("../../ui/index.html");
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -26,9 +29,29 @@ pub fn run() {
             commands::get_me,
             commands::check_saved_token,
         ])
+        // serve embedded HTML via custom "app://" protocol
+        .register_uri_scheme_protocol("app", |_ctx, req| {
+            tauri::http::Response::builder()
+                .status(200)
+                .header("Content-Type", "text/html; charset=utf-8")
+                .header("Access-Control-Allow-Origin", "*")
+                .body(INDEX_HTML.to_vec())
+                .unwrap()
+        })
         .setup(|app| {
+            tauri::WebviewWindowBuilder::new(
+                app,
+                "main",
+                tauri::WebviewUrl::CustomProtocol(
+                    "app://localhost/".parse().unwrap()
+                ),
+            )
+            .title("Kordite")
+            .inner_size(1020.0, 660.0)
+            .min_inner_size(680.0, 440.0)
+            .build()?;
+
             let handle = app.handle().clone();
-            // start gateway listener after window loads
             tauri::async_runtime::spawn(async move {
                 state::start_gateway_listener(handle).await;
             });

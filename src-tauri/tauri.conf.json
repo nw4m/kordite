@@ -2,22 +2,9 @@
   "productName": "Kordite",
   "version": "0.14.0",
   "identifier": "com.kordite.app",
-  "build": {
-    "frontendDist": "../ui"
-  },
+  "build": {},
   "app": {
     "withGlobalTauri": true,
-    "windows": [
-      {
-        "title": "Kordite",
-        "width": 1020,
-        "height": 660,
-        "minWidth": 680,
-        "minHeight": 440,
-        "resizable": true,
-        "fullscreen": false
-      }
-    ],
     "security": {
       "csp": null
     }
@@ -25,6 +12,8 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["icons/icon.png"]
+    "icon": [
+      "icons/icon.png"
+    ]
   }
 }
