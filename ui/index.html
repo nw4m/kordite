@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kordite</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Login Screen -->
+<div id="login-screen" class="login-screen">
+  <div class="login-box">
+    <h1>Welcome back!</h1>
+    <p class="login-sub">We're so excited to see you again!</p>
+
+    <div class="form-group">
+      <label>TOKEN</label>
+      <input type="password" id="token-input" placeholder="Enter your Discord token" autocomplete="off">
+    </div>
+
+    <div id="login-error" class="login-error hidden"></div>
+
+    <button id="login-btn" class="btn-primary">Log In</button>
+  </div>
+</div>
+
+<!-- Main App -->
+<div id="app" class="app hidden">
+
+  <!-- Server Rail -->
+  <div class="rail" id="rail">
+    <div class="rail-item home-btn" id="home-btn" title="Direct Messages">
+      <div class="rail-icon home-icon">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/>
+        </svg>
+      </div>
+    </div>
+    <div class="rail-divider"></div>
+    <div id="guild-list"></div>
+  </div>
+
+  <!-- Sidebar -->
+  <div class="sidebar">
+    <div class="sidebar-header" id="sidebar-header">
+      <span id="sidebar-title">Direct Messages</span>
+    </div>
+    <div class="channel-list" id="channel-list"></div>
+    <div class="user-panel" id="user-panel">
+      <img class="user-avatar" id="user-avatar" src="" alt="">
+      <div class="user-info">
+        <div class="user-name" id="user-name"></div>
+        <div class="user-status">Online</div>
+      </div>
+      <button class="icon-btn" id="logout-btn" title="Logout">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Chat Area -->
+  <div class="chat">
+    <div class="chat-header">
+      <span class="chat-header-prefix" id="chat-prefix">#</span>
+      <span class="chat-header-name" id="chat-name">Select a channel</span>
+    </div>
+
+    <div class="messages" id="messages"></div>
+
+    <div class="input-area">
+      <input type="text"
+             id="message-input"
+             class="message-input"
+             placeholder="Select a channel first…"
+             disabled>
+    </div>
+  </div>
+
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
