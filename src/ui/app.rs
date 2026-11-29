@@ -1,67 +1,114 @@
 // UI reference: Serein (https://github.com/ViceVerse-cz/Serein)
-// layout and color tokens inspired by their design, rewritten for egui + slint→egui migration
+// Complete rewrite fixing: SIGKILL (busy-loop), DMs, mutex-per-frame lock contention
 
-use std::sync::{Arc, Mutex};
 use anyhow::Result;
 use egui::*;
 use log::info;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use crate::api::ApiClient;
 use crate::gateway::{GatewayClient, GatewayEvent};
-use crate::models::Message;
+use crate::models::{Channel, Guild, Message, User};
 use crate::plugins::{PluginApi, PluginLoader};
 use crate::session;
 use crate::updater;
-use super::image_cache::create_cache;
-use super::state::AppState;
 use super::theme::DiscordTheme;
 use super::widgets;
 
-// what screen we're showing
-enum Screen {
-    Login,
-    Main,
+// ── UI state lives directly on the App struct (no mutex per frame) ─────────────
+#[derive(Default)]
+struct UiState {
+    // current user
+    me: Option<User>,
+    token: String,
+
+    // navigation
+    guilds: Vec<Guild>,
+    dm_channels: Vec<Channel>,
+    current_guild: Option<String>,   // None = DM view
+    channels: Vec<Channel>,
+    current_channel: Option<String>,
+
+    // messages per channel id
+    messages: HashMap<String, Vec<Message>>,
 }
+
+impl UiState {
+    fn push_message(&mut self, channel_id: String, msg: Message) {
+        let v = self.messages.entry(channel_id).or_default();
+        // avoid duplicates from REST + gateway race
+        if !v.iter().any(|m| m.id == msg.id) {
+            v.push(msg);
+        }
+        if v.len() > 200 {
+            v.drain(0..v.len() - 200);
+        }
+    }
+
+    fn current_messages(&self) -> &[Message] {
+        self.current_channel
+            .as_deref()
+            .and_then(|id| self.messages.get(id))
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    fn channel_name(&self) -> String {
+        self.current_channel
+            .as_deref()
+            .and_then(|id| self.channels.iter().find(|c| c.id == id))
+            .map(|c| c.display_name())
+            .unwrap_or_default()
+    }
+
+    fn in_dm_view(&self) -> bool {
+        self.current_guild.is_none()
+    }
+}
+
+// Events sent from async tasks → UI thread via mpsc
+enum Ev {
+    LoggedIn { me: User, guilds: Vec<Guild> },
+    LoginFailed(String),
+    Channels(String, Vec<Channel>),   // guild_id, channels
+    DmChannels(Vec<Channel>),
+    Messages(String, Vec<Message>),   // channel_id, messages
+    NewMessage(Message),
+    DeleteMessage { id: String, channel_id: String },
+    UpdateAvailable { version: String, url: String },
+}
+
+// ── App ────────────────────────────────────────────────────────────────────────
+enum Screen { Login, Main }
 
 pub struct App {
     screen: Screen,
 
-    // login form fields
+    // login form
     token_input: String,
     login_error: Option<String>,
     logging_in: bool,
 
-    // shared state between UI and async tasks
-    state: Arc<Mutex<AppState>>,
+    // all UI data - no mutex in the hot path
+    ui: UiState,
+
+    // shared only with async tasks
     plugin_api: Arc<Mutex<PluginApi>>,
 
-    // channel of events coming from the async runtime into the UI
-    event_rx: Option<tokio::sync::mpsc::Receiver<UiEvent>>,
-    event_tx: Option<tokio::sync::mpsc::Sender<UiEvent>>,
+    // event channel from async → UI
+    ev_rx: tokio::sync::mpsc::Receiver<Ev>,
+    ev_tx: tokio::sync::mpsc::Sender<Ev>,
 
-    // the tokio runtime - we keep it alive here
+    // tokio runtime (kept alive here)
     rt: tokio::runtime::Runtime,
 
-    // message input
-    input_text: String,
+    // chat input
+    input: String,
 
     // update banner
     update_version: Option<String>,
     update_url: Option<String>,
-
-    // scroll to bottom on new messages
-    scroll_to_bottom: bool,
-}
-
-// events the async tasks send to the UI thread
-enum UiEvent {
-    LoggedIn,
-    LoginFailed(String),
-    GuildsLoaded,
-    ChannelsLoaded,
-    MessagesLoaded,
-    NewMessage,
-    UpdateAvailable { version: String, url: String },
 }
 
 impl App {
@@ -71,117 +118,97 @@ impl App {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
-            .expect("tokio runtime failed");
+            .expect("tokio runtime");
 
-        let (event_tx, event_rx) = tokio::sync::mpsc::channel(64);
+        let (ev_tx, ev_rx) = tokio::sync::mpsc::channel(256);
 
-        // check for saved token on startup
         let saved_token = session::load_token();
-        let screen = if saved_token.is_some() { Screen::Main } else { Screen::Login };
+        let has_token = saved_token.is_some();
         let token_input = saved_token.unwrap_or_default();
 
         let mut app = Self {
-            screen,
+            screen: if has_token { Screen::Main } else { Screen::Login },
             token_input: token_input.clone(),
             login_error: None,
             logging_in: false,
-            state: AppState::new(),
+            ui: UiState::default(),
             plugin_api: Arc::new(Mutex::new(PluginApi::new())),
-            event_rx: Some(event_rx),
-            event_tx: Some(event_tx),
+            ev_rx,
+            ev_tx,
             rt,
-            input_text: String::new(),
+            input: String::new(),
             update_version: None,
             update_url: None,
-            scroll_to_bottom: false,
         };
 
-        // if we had a saved token, start connecting immediately
-        if !token_input.is_empty() {
-            app.start_connection(token_input, cc.egui_ctx.clone());
+        if has_token {
+            app.connect(token_input, cc.egui_ctx.clone());
         }
 
         app
     }
 
-    fn start_connection(&mut self, token: String, ctx: egui::Context) {
+    // ── start async connection ─────────────────────────────────────────
+    fn connect(&mut self, token: String, ctx: egui::Context) {
         self.logging_in = true;
-        let state = self.state.clone();
+        let tx = self.ev_tx.clone();
         let plugin_api = self.plugin_api.clone();
-        let tx = self.event_tx.clone().unwrap();
 
         self.rt.spawn(async move {
-            // load plugins
+            // load plugins (quick, synchronous inside the lock)
             {
                 let mut pa = plugin_api.lock().unwrap();
-                let loader = PluginLoader::new();
-                loader.load_all(&mut pa).ok();
+                PluginLoader::new().load_all(&mut pa).ok();
             }
 
             let api = match ApiClient::new(token.clone()) {
                 Ok(a) => Arc::new(a),
-                Err(e) => {
-                    tx.send(UiEvent::LoginFailed(e.to_string())).await.ok();
-                    return;
-                }
+                Err(e) => { tx.send(Ev::LoginFailed(e.to_string())).await.ok(); return; }
             };
 
-            // verify token by fetching current user
             let me = match api.get_me().await {
                 Ok(u) => u,
-                Err(e) => {
-                    tx.send(UiEvent::LoginFailed(format!("invalid token: {}", e))).await.ok();
-                    return;
-                }
+                Err(e) => { tx.send(Ev::LoginFailed(format!("invalid token: {e}"))).await.ok(); return; }
             };
-
             info!("logged in as {}", me.display_name());
-            state.lock().unwrap().current_user = Some(me);
-            state.lock().unwrap().token = token.clone();
 
-            // save token to OS keyring
             session::save_token(&token).ok();
 
-            // fetch guilds
-            if let Ok(guilds) = api.get_guilds().await {
-                state.lock().unwrap().guilds = guilds;
-                tx.send(UiEvent::GuildsLoaded).await.ok();
-            }
+            let guilds = api.get_guilds().await.unwrap_or_default();
 
-            tx.send(UiEvent::LoggedIn).await.ok();
+            tx.send(Ev::LoggedIn { me, guilds }).await.ok();
             ctx.request_repaint();
 
-            // start gateway
-            let gateway = GatewayClient::new(token);
-            if let Ok(mut rx) = gateway.connect().await {
-                let state2 = state.clone();
-                let plugin_api2 = plugin_api.clone();
-                let tx2 = tx.clone();
-                let ctx2 = ctx.clone();
+            // fetch DMs right away
+            if let Ok(dms) = api.get_dms().await {
+                tx.send(Ev::DmChannels(dms)).await.ok();
+                ctx.request_repaint();
+            }
 
+            // start gateway
+            let gw = GatewayClient::new(token);
+            if let Ok(mut rx) = gw.connect().await {
+                let tx2 = tx.clone();
+                let pa2 = plugin_api.clone();
+                let ctx2 = ctx.clone();
                 tokio::spawn(async move {
                     while let Some(event) = rx.recv().await {
                         match event {
                             GatewayEvent::MessageCreate(msg) => {
-                                let channel_id = msg.channel_id.clone();
-                                let mut ctx_msg = crate::plugins::api::MessageContext {
+                                let mut mc = crate::plugins::api::MessageContext {
                                     author: msg.author.username.clone(),
                                     content: msg.content.clone(),
-                                    channel_id: channel_id.clone(),
+                                    channel_id: msg.channel_id.clone(),
                                     cancelled: false,
                                 };
-                                let show = plugin_api2.lock().unwrap().process_message(&mut ctx_msg);
+                                let show = pa2.lock().unwrap().process_message(&mut mc);
                                 if show {
-                                    state2.lock().unwrap().push_message(channel_id, msg);
-                                    tx2.send(UiEvent::NewMessage).await.ok();
+                                    tx2.send(Ev::NewMessage(msg)).await.ok();
                                     ctx2.request_repaint();
                                 }
                             }
                             GatewayEvent::MessageDelete { id, channel_id } => {
-                                let mut s = state2.lock().unwrap();
-                                if let Some(msgs) = s.messages.get_mut(&channel_id) {
-                                    msgs.retain(|m| m.id != id);
-                                }
+                                tx2.send(Ev::DeleteMessage { id, channel_id }).await.ok();
                                 ctx2.request_repaint();
                             }
                             _ => {}
@@ -190,294 +217,365 @@ impl App {
                 });
             }
 
-            // check for updates in background
+            // update check
             if let Some(info) = updater::check_for_update().await {
-                tx.send(UiEvent::UpdateAvailable {
-                    version: info.new_version,
-                    url: info.url,
-                }).await.ok();
+                tx.send(Ev::UpdateAvailable { version: info.new_version, url: info.url }).await.ok();
                 ctx.request_repaint();
             }
         });
     }
 
-    fn process_events(&mut self) {
-        let Some(rx) = self.event_rx.as_mut() else { return };
-
-        while let Ok(event) = rx.try_recv() {
-            match event {
-                UiEvent::LoggedIn => {
+    // ── drain async events → UiState ──────────────────────────────────
+    fn drain_events(&mut self) {
+        while let Ok(ev) = self.ev_rx.try_recv() {
+            match ev {
+                Ev::LoggedIn { me, guilds } => {
+                    self.ui.token = self.token_input.clone();
+                    self.ui.me = Some(me);
+                    self.ui.guilds = guilds;
                     self.screen = Screen::Main;
                     self.logging_in = false;
                     self.login_error = None;
                 }
-                UiEvent::LoginFailed(e) => {
+                Ev::LoginFailed(e) => {
                     self.login_error = Some(e);
                     self.logging_in = false;
                 }
-                UiEvent::NewMessage => {
-                    self.scroll_to_bottom = true;
+                Ev::Channels(guild_id, chs) => {
+                    self.ui.channels = chs;
+                    self.ui.current_guild = Some(guild_id);
+                    self.ui.current_channel = None;
                 }
-                UiEvent::UpdateAvailable { version, url } => {
+                Ev::DmChannels(dms) => {
+                    self.ui.dm_channels = dms;
+                }
+                Ev::Messages(ch_id, msgs) => {
+                    self.ui.current_channel = Some(ch_id.clone());
+                    for m in msgs { self.ui.push_message(ch_id.clone(), m); }
+                }
+                Ev::NewMessage(msg) => {
+                    let ch = msg.channel_id.clone();
+                    self.ui.push_message(ch, msg);
+                }
+                Ev::DeleteMessage { id, channel_id } => {
+                    if let Some(v) = self.ui.messages.get_mut(&channel_id) {
+                        v.retain(|m| m.id != id);
+                    }
+                }
+                Ev::UpdateAvailable { version, url } => {
                     self.update_version = Some(version);
                     self.update_url = Some(url);
                 }
-                _ => {}
             }
         }
     }
 
+    // ── load server channels ───────────────────────────────────────────
+    fn open_guild(&self, guild_id: String, ctx: &egui::Context) {
+        let token = self.ui.token.clone();
+        let tx = self.ev_tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            if let Ok(api) = ApiClient::new(token) {
+                if let Ok(chs) = api.get_channels(&guild_id).await {
+                    tx.send(Ev::Channels(guild_id, chs)).await.ok();
+                    ctx.request_repaint();
+                }
+            }
+        });
+    }
+
+    // ── open DM view ───────────────────────────────────────────────────
+    fn open_dms(&self, ctx: &egui::Context) {
+        // channels list = dm_channels, guild = None
+        let tx = self.ev_tx.clone();
+        let token = self.ui.token.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            if let Ok(api) = ApiClient::new(token) {
+                if let Ok(dms) = api.get_dms().await {
+                    tx.send(Ev::DmChannels(dms.clone())).await.ok();
+                    // signal to switch view: send empty guild
+                    tx.send(Ev::Channels(String::new(), dms)).await.ok();
+                    ctx.request_repaint();
+                }
+            }
+        });
+    }
+
+    // ── load channel messages ──────────────────────────────────────────
+    fn open_channel(&self, channel_id: String, ctx: &egui::Context) {
+        let token = self.ui.token.clone();
+        let tx = self.ev_tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            if let Ok(api) = ApiClient::new(token) {
+                if let Ok(msgs) = api.get_messages(&channel_id, 50).await {
+                    tx.send(Ev::Messages(channel_id, msgs)).await.ok();
+                    ctx.request_repaint();
+                }
+            }
+        });
+    }
+
+    // ── send message ───────────────────────────────────────────────────
+    fn send_message(&mut self, ctx: &egui::Context) {
+        let content = self.input.trim().to_string();
+        if content.is_empty() { return; }
+        self.input.clear();
+
+        let Some(channel_id) = self.ui.current_channel.clone() else { return };
+        let token = self.ui.token.clone();
+        let mut content = content;
+        self.plugin_api.lock().unwrap().process_send(&mut content);
+        let ctx = ctx.clone();
+
+        self.rt.spawn(async move {
+            if let Ok(api) = ApiClient::new(token) {
+                if let Err(e) = api.send_message(&channel_id, &content).await {
+                    log::error!("send: {e}");
+                }
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    // ── draw login screen ──────────────────────────────────────────────
     fn draw_login(&mut self, ctx: &egui::Context) {
         CentralPanel::default()
             .frame(Frame::none().fill(DiscordTheme::BG_MID))
             .show(ctx, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.add_space(80.0);
+                    ui.add_space(100.0);
 
                     ui.label(RichText::new("Welcome back!")
-                        .size(28.0)
-                        .strong()
-                        .color(DiscordTheme::TEXT_PRIMARY));
+                        .size(28.0).strong().color(DiscordTheme::TEXT_PRIMARY));
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("Enter your Discord token to continue.")
+                        .size(14.0).color(DiscordTheme::TEXT_DARK));
+                    ui.add_space(28.0);
 
-                    ui.add_space(4.0);
-
-                    ui.label(RichText::new("We're so excited to see you again!")
-                        .size(14.0)
-                        .color(DiscordTheme::TEXT_MUTED));
-
-                    ui.add_space(24.0);
-
-                    // form box
-                    let frame = Frame::none()
+                    Frame::none()
                         .fill(DiscordTheme::BG_DARK)
                         .rounding(8.0)
-                        .inner_margin(32.0);
+                        .inner_margin(32.0)
+                        .show(ui, |ui| {
+                            ui.set_width(400.0);
 
-                    frame.show(ui, |ui| {
-                        ui.set_width(400.0);
+                            ui.label(RichText::new("TOKEN")
+                                .size(11.0).strong().color(DiscordTheme::TEXT_DARK));
+                            ui.add_space(6.0);
 
-                        ui.label(RichText::new("TOKEN OR EMAIL")
-                            .size(11.0)
-                            .strong()
-                            .color(DiscordTheme::TEXT_MUTED));
-                        ui.add_space(4.0);
+                            ui.add(TextEdit::singleline(&mut self.token_input)
+                                .password(true)
+                                .desired_width(f32::INFINITY)
+                                .font(FontId::proportional(15.0))
+                                .margin(vec2(12.0, 8.0)));
 
-                        let token_field = TextEdit::singleline(&mut self.token_input)
-                            .desired_width(f32::INFINITY)
-                            .font(FontId::proportional(15.0))
-                            .margin(vec2(12.0, 8.0));
-                        ui.add(token_field);
+                            ui.add_space(16.0);
 
-                        ui.add_space(16.0);
+                            if let Some(err) = &self.login_error {
+                                ui.label(RichText::new(err)
+                                    .size(13.0).color(DiscordTheme::RED));
+                                ui.add_space(8.0);
+                            }
 
-                        // show error if any
-                        if let Some(err) = &self.login_error {
-                            ui.label(RichText::new(err)
-                                .size(13.0)
-                                .color(DiscordTheme::RED));
-                            ui.add_space(8.0);
-                        }
+                            let label = if self.logging_in { "Connecting…" } else { "Log In" };
+                            let btn = Button::new(RichText::new(label)
+                                    .size(15.0).color(Color32::WHITE))
+                                .fill(DiscordTheme::BLURPLE)
+                                .min_size(vec2(400.0, 44.0))
+                                .rounding(4.0);
 
-                        // login button
-                        let btn_text = if self.logging_in { "Logging in..." } else { "Log In" };
-                        let btn = Button::new(RichText::new(btn_text)
-                            .size(15.0)
-                            .color(DiscordTheme::TEXT_PRIMARY))
-                            .fill(DiscordTheme::BLURPLE)
-                            .min_size(vec2(400.0, 44.0))
-                            .rounding(4.0);
-
-                        if ui.add_enabled(!self.logging_in && !self.token_input.is_empty(), btn).clicked() {
-                            let token = self.token_input.trim().to_string();
-                            self.start_connection(token, ctx.clone());
-                        }
-                    });
+                            if ui.add_enabled(
+                                !self.logging_in && !self.token_input.is_empty(), btn
+                            ).clicked() {
+                                let t = self.token_input.trim().to_string();
+                                self.connect(t, ctx.clone());
+                            }
+                        });
                 });
             });
     }
 
+    // ── draw main layout ───────────────────────────────────────────────
     fn draw_main(&mut self, ctx: &egui::Context) {
-        // ── server bar (left, 64px) - Serein RAIL_WIDTH ─────────────────
-        SidePanel::left("server_bar")
+        // ── server rail (64px) ─────────────────────────────────────────
+        SidePanel::left("rail")
             .exact_width(widgets::RAIL_WIDTH)
             .resizable(false)
             .frame(Frame::none().fill(DiscordTheme::BG_DARKEST))
             .show(ctx, |ui| {
-                ui.add_space(12.0);
-                ScrollArea::vertical().show(ui, |ui| {
-                    // home / DMs button
-                    if widgets::server_button(ui, "⌂", false, false).clicked() {
-                        // TODO: show DMs
-                    }
-
-                    ui.add_space(4.0);
-
-                    // divider
-                    ui.horizontal(|ui| {
-                        ui.add_space(20.0);
-                        let (rect, _) = ui.allocate_exact_size(vec2(32.0, 2.0), Sense::hover());
-                        ui.painter().rect_filled(rect, egui::CornerRadius::same(1), Color32::from_rgb(0x3f, 0x41, 0x47));
-                    });
-
-                    ui.add_space(4.0);
-
-                    let guilds: Vec<_> = self.state.lock().unwrap()
-                        .guilds.iter()
-                        .map(|g| (g.id.clone(), g.name.chars().next().unwrap_or('?').to_string()))
-                        .collect();
-
-                    let current_guild = self.state.lock().unwrap().current_guild_id.clone();
-
-                    for (id, letter) in guilds {
-                        let selected = current_guild.as_deref() == Some(&id);
-                        if widgets::server_button(ui, &letter, selected, false).clicked() {
-                            self.on_server_click(id, ctx);
+                ui.add_space(8.0);
+                ScrollArea::vertical()
+                    .id_salt("rail_scroll")
+                    .show(ui, |ui| {
+                        // Home / DMs button
+                        let home_sel = self.ui.current_guild.as_deref() == Some("");
+                        if widgets::server_button(ui, "🏠", home_sel, false).clicked() {
+                            self.open_dms(ctx);
                         }
-                    }
-                });
+                        ui.add_space(4.0);
+
+                        // divider
+                        let (r, _) = ui.allocate_exact_size(
+                            vec2(widgets::RAIL_WIDTH - 24.0, 2.0), Sense::hover()
+                        );
+                        ui.painter().rect_filled(r, CornerRadius::same(1),
+                            DiscordTheme::BG_HOVER);
+                        ui.add_space(4.0);
+
+                        // Guild list
+                        let guilds: Vec<(String, String)> = self.ui.guilds.iter()
+                            .map(|g| (g.id.clone(),
+                                g.name.chars().next().unwrap_or('?').to_uppercase().to_string()))
+                            .collect();
+
+                        let cur = self.ui.current_guild.clone();
+                        for (id, letter) in guilds {
+                            let sel = cur.as_deref() == Some(&id);
+                            if widgets::server_button(ui, &letter, sel, false).clicked() {
+                                self.open_guild(id, ctx);
+                            }
+                        }
+                    });
             });
 
-        // ── channel sidebar (240px) ─────────────────────────────────────
-        SidePanel::left("channel_sidebar")
-            .exact_width(240.0)
+        // ── channel sidebar (232px) ────────────────────────────────────
+        SidePanel::left("sidebar")
+            .exact_width(232.0)
             .resizable(false)
             .frame(Frame::none().fill(DiscordTheme::BG_DARK))
             .show(ctx, |ui| {
-                // guild name header
-                let guild_name = {
-                    let s = self.state.lock().unwrap();
-                    s.current_guild_id.as_ref()
-                        .and_then(|id| s.guilds.iter().find(|g| &g.id == id))
+                // header - guild / DM name
+                let header = match &self.ui.current_guild {
+                    Some(id) if id.is_empty() => "Direct Messages".to_string(),
+                    Some(id) => self.ui.guilds.iter()
+                        .find(|g| &g.id == id)
                         .map(|g| g.name.clone())
-                        .unwrap_or_else(|| "Direct Messages".to_string())
+                        .unwrap_or_default(),
+                    None => "Direct Messages".to_string(),
                 };
 
                 Frame::none()
                     .fill(DiscordTheme::BG_DARK)
-                    .inner_margin(Margin { left: 16, right: 12, top: 12, bottom: 12 })
+                    .inner_margin(Margin { left: 16, right: 8, top: 14, bottom: 10 })
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
-                        ui.label(RichText::new(&guild_name)
-                            .size(15.0)
-                            .strong()
-                            .color(DiscordTheme::TEXT_PRIMARY));
+                        ui.label(RichText::new(&header)
+                            .size(15.0).strong().color(DiscordTheme::TEXT_PRIMARY));
                     });
 
-                ui.separator();
+                // thin separator
+                let sep = ui.available_rect_before_wrap();
+                ui.painter().hline(
+                    sep.x_range(),
+                    sep.top(),
+                    Stroke::new(1.0, DiscordTheme::BORDER),
+                );
+                ui.add_space(1.0);
 
-                // channels list
-                let channels: Vec<_> = self.state.lock().unwrap()
-                    .channels.iter()
+                // Channel / DM list
+                let channels: Vec<(String, String, bool)> = self.ui.channels.iter()
                     .filter(|c| c.is_text())
-                    .map(|c| (c.id.clone(), c.display_name()))
+                    .map(|c| (c.id.clone(), c.display_name(), c.channel_type == 1 || c.channel_type == 3))
                     .collect();
+                let cur_ch = self.ui.current_channel.clone();
 
-                let current_ch = self.state.lock().unwrap().current_channel_id.clone();
+                // Calculate bottom user panel height so scroll stops above it
+                let user_panel_h = 52.0;
+                let avail_h = ui.available_height() - user_panel_h;
 
                 ScrollArea::vertical()
-                    .id_salt("channels")
-                    .max_height(ui.available_height() - 60.0)
+                    .id_salt("ch_scroll")
+                    .max_height(avail_h)
                     .show(ui, |ui| {
-                        ui.add_space(8.0);
-                        for (id, name) in channels {
-                            let selected = current_ch.as_deref() == Some(&id);
-                            if widgets::channel_row(ui, &name, selected, false).clicked() {
-                                self.on_channel_click(id, ctx);
+                        ui.add_space(6.0);
+                        for (id, name, is_dm) in channels {
+                            let sel = cur_ch.as_deref() == Some(&id);
+                            if is_dm {
+                                // DM: show as @name
+                                if widgets::dm_row(ui, &name, sel).clicked() {
+                                    self.open_channel(id, ctx);
+                                }
+                            } else {
+                                if widgets::channel_row(ui, &name, sel, false).clicked() {
+                                    self.open_channel(id, ctx);
+                                }
                             }
                         }
+                        ui.add_space(6.0);
                     });
 
-                // user panel at bottom
-                let (username, user_letter) = {
-                    let s = self.state.lock().unwrap();
-                    s.current_user.as_ref()
-                        .map(|u| {
-                            let name = u.display_name();
-                            let letter = name.chars().next().unwrap_or('?').to_string();
-                            (name, letter)
-                        })
-                        .unwrap_or_else(|| ("...".to_string(), "?".to_string()))
-                };
+                // User panel pinned at the bottom
+                let (uname, uletter) = self.ui.me.as_ref()
+                    .map(|u| {
+                        let n = u.display_name();
+                        let l = n.chars().next().unwrap_or('?').to_uppercase().to_string();
+                        (n, l)
+                    })
+                    .unwrap_or_else(|| ("…".into(), "?".into()));
 
                 ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
                     Frame::none()
-                        .fill(Color32::from_rgb(0x23, 0x24, 0x28))
-                        .inner_margin(8.0)
+                        .fill(DiscordTheme::BG_DARKEST)
+                        .inner_margin(Margin { left: 8, right: 8, top: 8, bottom: 8 })
                         .show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
+                            ui.set_height(user_panel_h - 16.0);
                             ui.horizontal(|ui| {
-                                widgets::avatar(ui, &user_letter, 32.0,
-                                    widgets::avatar_color_pub(&user_letter));
-
+                                widgets::avatar(ui, &uletter, 32.0,
+                                    widgets::avatar_color_pub(&uletter));
                                 ui.add_space(8.0);
-
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new(&username)
-                                        .size(13.0)
-                                        .strong()
-                                        .color(DiscordTheme::TEXT_PRIMARY));
+                                    ui.label(RichText::new(&uname)
+                                        .size(13.0).strong().color(DiscordTheme::TEXT_PRIMARY));
                                     ui.label(RichText::new("Online")
-                                        .size(11.0)
-                                        .color(DiscordTheme::GREEN));
-                                });
-
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui.small_button("⚙").clicked() {
-                                        // TODO: settings
-                                    }
-                                    if ui.small_button("⬡").clicked() {
-                                        // TODO: plugins
-                                    }
+                                        .size(11.0).color(DiscordTheme::GREEN));
                                 });
                             });
                         });
                 });
             });
 
-        // ── main chat area ──────────────────────────────────────────────
+        // ── main chat area ─────────────────────────────────────────────
         CentralPanel::default()
             .frame(Frame::none().fill(DiscordTheme::BG_MID))
             .show(ctx, |ui| {
-                // channel header
-                let ch_name = {
-                    let s = self.state.lock().unwrap();
-                    s.current_channel_id.as_ref()
-                        .and_then(|id| s.channels.iter().find(|c| &c.id == id))
-                        .map(|c| c.display_name())
-                        .unwrap_or_default()
-                };
-
+                // channel header bar
+                let ch_name = self.ui.channel_name();
                 Frame::none()
                     .fill(DiscordTheme::BG_MID)
-                    .inner_margin(Margin { left: 16, right: 16, top: 12, bottom: 12 })
+                    .inner_margin(Margin { left: 16, right: 16, top: 12, bottom: 10 })
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("#")
-                                .size(22.0)
-                                .strong()
-                                .color(DiscordTheme::TEXT_DARK));
-                            ui.label(RichText::new(if ch_name.is_empty() { "Select a channel" } else { &ch_name })
-                                .size(15.0)
-                                .strong()
-                                .color(DiscordTheme::TEXT_PRIMARY));
+                            let prefix = if self.ui.in_dm_view() && !ch_name.is_empty() { "@" } else { "#" };
+                            ui.label(RichText::new(prefix)
+                                .size(20.0).strong().color(DiscordTheme::TEXT_DARK));
+                            ui.add_space(2.0);
+                            ui.label(RichText::new(
+                                if ch_name.is_empty() { "Select a channel" } else { &ch_name }
+                            ).size(15.0).strong().color(DiscordTheme::TEXT_PRIMARY));
                         });
                     });
 
-                ui.separator();
+                // border under header
+                let r = ui.available_rect_before_wrap();
+                ui.painter().hline(r.x_range(), r.top(),
+                    Stroke::new(1.0, DiscordTheme::BORDER));
+                ui.add_space(1.0);
 
-                // update banner
-                if let Some(ver) = &self.update_version.clone() {
+                // Update banner
+                if let Some(ver) = self.update_version.clone() {
                     Frame::none()
                         .fill(DiscordTheme::BLURPLE)
-                        .inner_margin(8.0)
+                        .inner_margin(Margin { left: 12, right: 12, top: 6, bottom: 6 })
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new(format!("⬆ Update available: {}", ver))
-                                    .size(13.0)
-                                    .strong()
-                                    .color(Color32::WHITE));
+                                ui.label(RichText::new(format!("New version available: {ver}"))
+                                    .size(13.0).color(Color32::WHITE));
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui.button("Download").clicked() {
+                                    if ui.small_button("Download").clicked() {
                                         if let Some(url) = &self.update_url {
                                             open::that(url).ok();
                                         }
@@ -487,36 +585,31 @@ impl App {
                         });
                 }
 
-                // messages
-                let messages: Vec<Message> = {
-                    let s = self.state.lock().unwrap();
-                    s.current_channel_id.as_ref()
-                        .and_then(|id| s.messages.get(id))
-                        .cloned()
-                        .unwrap_or_default()
-                };
+                // ── input box (bottom) ─────────────────────────────────
+                // Render bottom-up so scroll area gets the remaining space
+                let input_h = 52.0;
+                let msgs_h = ui.available_height() - input_h;
 
-                let my_id = self.state.lock().unwrap()
-                    .current_user.as_ref()
-                    .map(|u| u.id.clone())
-                    .unwrap_or_default();
+                // Message list
+                let messages: Vec<Message> = self.ui.current_messages().to_vec();
+                let my_id = self.ui.me.as_ref().map(|u| u.id.as_str()).unwrap_or("").to_string();
 
-                let scroll_area = ScrollArea::vertical()
-                    .id_salt("messages")
+                let scroll = ScrollArea::vertical()
+                    .id_salt("msgs")
+                    .max_height(msgs_h)
                     .auto_shrink([false, false])
                     .stick_to_bottom(true);
 
-                scroll_area.show(ui, |ui| {
+                scroll.show(ui, |ui| {
                     if messages.is_empty() && !ch_name.is_empty() {
-                        ui.add_space(40.0);
+                        ui.add_space(60.0);
                         ui.vertical_centered(|ui| {
-                            ui.label(RichText::new(format!("# {}", ch_name))
-                                .size(28.0)
-                                .strong()
-                                .color(DiscordTheme::TEXT_PRIMARY));
-                            ui.label(RichText::new("This is the start of the channel.")
-                                .size(15.0)
-                                .color(DiscordTheme::TEXT_MUTED));
+                            let prefix = if self.ui.in_dm_view() { "@" } else { "#" };
+                            ui.label(RichText::new(format!("{prefix} {ch_name}"))
+                                .size(26.0).strong().color(DiscordTheme::TEXT_PRIMARY));
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("No messages yet.")
+                                .size(14.0).color(DiscordTheme::TEXT_DARK));
                         });
                     }
 
@@ -529,125 +622,66 @@ impl App {
                             msg.mentions_user(&my_id),
                         );
                     }
+                    ui.add_space(8.0);
                 });
 
-                // input box at the bottom
-                ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-                    Frame::none()
-                        .fill(DiscordTheme::BG_MID)
-                        .inner_margin(Margin { left: 16, right: 16, top: 8, bottom: 12 })
-                        .show(ui, |ui| {
-                            let placeholder = if ch_name.is_empty() {
-                                "Message...".to_string()
-                            } else {
-                                format!("Message #{}", ch_name)
-                            };
+                // Input
+                Frame::none()
+                    .fill(DiscordTheme::BG_MID)
+                    .inner_margin(Margin { left: 16, right: 16, top: 8, bottom: 10 })
+                    .show(ui, |ui| {
+                        let can_send = self.ui.current_channel.is_some();
+                        let hint = if ch_name.is_empty() {
+                            "Select a channel first…".to_string()
+                        } else {
+                            format!("Message #{ch_name}")
+                        };
 
-                            let input = TextEdit::singleline(&mut self.input_text)
-                                .hint_text(placeholder)
-                                .desired_width(f32::INFINITY)
-                                .font(FontId::proportional(15.0))
-                                .margin(vec2(16.0, 10.0))
-                                .background_color(DiscordTheme::BG_INPUT);
+                        let te = TextEdit::singleline(&mut self.input)
+                            .hint_text(hint)
+                            .desired_width(f32::INFINITY)
+                            .font(FontId::proportional(15.0))
+                            .margin(vec2(14.0, 10.0))
+                            .background_color(DiscordTheme::BG_INPUT);
 
-                            let resp = ui.add(input);
+                        let r = ui.add_enabled(can_send, te);
 
-                            if resp.lost_focus() && ctx.input(|i| i.key_pressed(Key::Enter)) {
-                                self.send_message(ctx);
-                            }
-                        });
-                });
+                        if r.lost_focus() && ctx.input(|i| i.key_pressed(Key::Enter)) {
+                            self.send_message(ctx);
+                            // keep focus on the input after sending
+                            r.request_focus();
+                        }
+                    });
             });
-    }
-
-    fn on_server_click(&mut self, guild_id: String, ctx: &egui::Context) {
-        let api_token = self.state.lock().unwrap().token.clone();
-        let state = self.state.clone();
-        let ctx = ctx.clone();
-
-        self.rt.spawn(async move {
-            if let Ok(api) = ApiClient::new(api_token) {
-                if let Ok(channels) = api.get_channels(&guild_id).await {
-                    let mut s = state.lock().unwrap();
-                    s.channels = channels;
-                    s.current_guild_id = Some(guild_id);
-                    s.current_channel_id = None;
-                }
-                ctx.request_repaint();
-            }
-        });
-    }
-
-    fn on_channel_click(&mut self, channel_id: String, ctx: &egui::Context) {
-        let api_token = self.state.lock().unwrap().token.clone();
-        let state = self.state.clone();
-        let ctx = ctx.clone();
-        let tx = self.event_tx.clone().unwrap();
-
-        self.rt.spawn(async move {
-            if let Ok(api) = ApiClient::new(api_token) {
-                if let Ok(messages) = api.get_messages(&channel_id, 50).await {
-                    let mut s = state.lock().unwrap();
-                    s.current_channel_id = Some(channel_id.clone());
-                    for msg in messages {
-                        s.push_message(channel_id.clone(), msg);
-                    }
-                }
-                tx.send(UiEvent::MessagesLoaded).await.ok();
-                ctx.request_repaint();
-            }
-        });
-    }
-
-    fn send_message(&mut self, ctx: &egui::Context) {
-        let content = self.input_text.trim().to_string();
-        if content.is_empty() { return; }
-        self.input_text.clear();
-
-        let channel_id = match self.state.lock().unwrap().current_channel_id.clone() {
-            Some(id) => id,
-            None => return,
-        };
-
-        let api_token = self.state.lock().unwrap().token.clone();
-        let mut content_mut = content.clone();
-        self.plugin_api.lock().unwrap().process_send(&mut content_mut);
-        let ctx = ctx.clone();
-
-        self.rt.spawn(async move {
-            if let Ok(api) = ApiClient::new(api_token) {
-                if let Err(e) = api.send_message(&channel_id, &content_mut).await {
-                    log::error!("send failed: {}", e);
-                }
-                ctx.request_repaint();
-            }
-        });
     }
 }
 
+// ── eframe integration ─────────────────────────────────────────────────────────
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.process_events();
+        self.drain_events();
 
         match self.screen {
             Screen::Login => self.draw_login(ctx),
-            Screen::Main => self.draw_main(ctx),
+            Screen::Main  => self.draw_main(ctx),
         }
+
+        // CRITICAL: only repaint when asked via request_repaint(), not every frame.
+        // Without this egui spins the CPU at 100% and OOM-kills the process.
+        ctx.request_repaint_after(std::time::Duration::from_secs(60));
     }
 }
 
 pub fn run() -> Result<()> {
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Kordite")
-            .with_inner_size([1000.0, 650.0])
-            .with_min_inner_size([700.0, 450.0]),
-        ..Default::default()
-    };
-
     eframe::run_native(
         "Kordite",
-        options,
+        eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default()
+                .with_title("Kordite")
+                .with_inner_size([1020.0, 660.0])
+                .with_min_inner_size([680.0, 440.0]),
+            ..Default::default()
+        },
         Box::new(|cc| Ok(Box::new(App::new(cc)))),
-    ).map_err(|e| anyhow::anyhow!("eframe error: {}", e))
+    ).map_err(|e| anyhow::anyhow!("{e}"))
 }

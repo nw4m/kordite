@@ -222,6 +222,45 @@ pub fn message_row(ui: &mut Ui, author: &str, timestamp: &str, content: &str, is
     ui.add_space(4.0);
 }
 
+// ── DM row ────────────────────────────────────────────────────────────────────
+// Like channel_row but shows @ prefix and avatar color instead of #
+pub fn dm_row(ui: &mut Ui, name: &str, selected: bool) -> Response {
+    let desired = vec2(ui.available_width(), 36.0);
+    let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
+
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+
+    let painter = ui.painter();
+
+    if selected || response.hovered() {
+        let bg = if selected { DiscordTheme::BG_SELECTED } else { DiscordTheme::BG_HOVER };
+        painter.rect_filled(rect.shrink2(vec2(8.0, 1.0)), CornerRadius::same(4), bg);
+    }
+
+    let text_color = if selected { DiscordTheme::TEXT_PRIMARY } else { DiscordTheme::TEXT_DARK };
+    let first = name.chars().next().unwrap_or('?').to_uppercase().to_string();
+    let color = avatar_color(&first);
+
+    // small avatar circle
+    let av_rect = Rect::from_center_size(
+        rect.left_center() + vec2(26.0, 0.0),
+        vec2(24.0, 24.0),
+    );
+    painter.rect_filled(av_rect, CornerRadius::same(12), color);
+    painter.text(av_rect.center(), Align2::CENTER_CENTER, &first,
+        FontId::proportional(11.0), Color32::WHITE);
+
+    // name
+    let name_x = rect.left() + 54.0;
+    let max_w = rect.right() - name_x - 8.0;
+    let galley = painter.layout(name.to_string(), FontId::proportional(14.0), text_color, max_w);
+    painter.galley(pos2(name_x, rect.center().y - galley.rect.height() / 2.0), galley, text_color);
+
+    response
+}
+
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 pub fn avatar_color_pub(letter: &str) -> Color32 {
