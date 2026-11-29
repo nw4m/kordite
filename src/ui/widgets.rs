@@ -8,6 +8,49 @@ use super::theme::DiscordTheme;
 pub const RAIL_WIDTH: f32 = 64.0;
 pub const RAIL_TILE: f32 = 40.0;
 
+/// Simple text-label server button (for home/@)
+pub fn server_button_text(ui: &mut Ui, label: &str, selected: bool) -> Response {
+    let (outer, response) = ui.allocate_exact_size(vec2(RAIL_WIDTH, 48.0), Sense::click());
+    if !ui.is_rect_visible(outer) { return response; }
+
+    let painter = ui.painter();
+    let hovered = response.hovered();
+
+    let pill_h: f32 = if selected { 40.0 } else if hovered { 20.0 } else { 0.0 };
+    if pill_h > 0.0 {
+        let pr = Rect::from_min_size(
+            outer.left_top() + vec2(0.0, (48.0 - pill_h) / 2.0),
+            vec2(4.0, pill_h),
+        );
+        painter.rect_filled(pr, CornerRadius::same(2), DiscordTheme::TEXT_PRIMARY);
+    }
+
+    let tile = Rect::from_center_size(outer.center() + vec2(2.0, 0.0), vec2(RAIL_TILE, RAIL_TILE));
+    let rounding: u8 = if selected || hovered { 14 } else { 20 };
+    let bg = if selected { DiscordTheme::BLURPLE }
+             else if hovered { DiscordTheme::BG_HOVER }
+             else { DiscordTheme::BG_DARK };
+
+    painter.rect_filled(tile, CornerRadius::same(rounding), bg);
+    painter.text(tile.center(), Align2::CENTER_CENTER, label,
+        FontId::proportional(16.0),
+        if selected { Color32::WHITE } else { DiscordTheme::TEXT_MUTED });
+
+    response
+}
+
+/// Letter avatar allocated inside a ui (for sidebar/messages fallback)
+pub fn avatar_rect(ui: &mut Ui, letter: &str, size: f32, selected: bool) {
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    if !ui.is_rect_visible(rect) { return; }
+    let rounding = if selected { 14u8 } else { (size / 2.0) as u8 };
+    let color = avatar_color(letter);
+    ui.painter().rect_filled(rect, CornerRadius::same(rounding), color);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER,
+        letter.chars().next().unwrap_or('?').to_uppercase().to_string(),
+        FontId::proportional(size * 0.42), Color32::WHITE);
+}
+
 // ── server rail button ─────────────────────────────────────────────────────────
 // Exact squircle + pill indicator from Serein's guild_folders.rs / notifications.rs
 pub fn server_button(ui: &mut Ui, letter: &str, selected: bool, has_notif: bool) -> Response {

@@ -31,6 +31,9 @@ keyring = { version = "3", features = ["apple-native", "windows-native", "sync-s
 # open browser links
 open = "5"
 
+# RTL text reordering for Arabic/Hebrew
+unicode-bidi = "0.3"
+
 [profile.release]
 opt-level = "z"
 lto = true
