@@ -52,25 +52,60 @@ html, body {
 .login-box {
   background: var(--bg-dark);
   border-radius: 8px;
-  padding: 36px 36px 28px;
+  padding: 32px 36px 28px;
   width: 440px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
+}
+
+.login-logo {
+  display: flex;
+  justify-content: center;
+  margin-bottom: -4px;
 }
 
 .login-box h1 {
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 700;
   color: var(--text-primary);
   text-align: center;
 }
 
 .login-sub {
-  font-size: 15px;
+  font-size: 14px;
   color: var(--text-dark);
   text-align: center;
-  margin-top: -8px;
+  margin-top: -6px;
+}
+
+/* tabs */
+.login-tabs {
+  display: flex;
+  gap: 4px;
+  background: var(--bg-mid);
+  border-radius: 6px;
+  padding: 3px;
+}
+
+.login-tab {
+  flex: 1;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  color: var(--text-dark);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 7px;
+  transition: background .15s, color .15s;
+}
+
+.login-tab:hover { color: var(--text-muted); }
+.login-tab.active {
+  background: var(--bg-dark);
+  color: var(--text-primary);
+  box-shadow: 0 1px 4px rgba(0,0,0,.3);
 }
 
 .form-group {
@@ -93,22 +128,34 @@ html, body {
   border-radius: 4px;
   color: var(--text-primary);
   font-size: 15px;
+  font-family: inherit;
   padding: 10px 12px;
   outline: none;
   transition: border-color .15s;
 }
 
-.form-group input:focus {
-  border-color: var(--accent);
-}
+.form-group input:focus { border-color: var(--accent); }
 
 .login-error {
-  background: rgba(239,85,97,.15);
+  background: rgba(239,85,97,.12);
   border-left: 3px solid var(--red);
   border-radius: 4px;
   color: var(--red);
   font-size: 13px;
   padding: 8px 12px;
+}
+
+.mfa-hint {
+  font-size: 13px;
+  color: var(--text-dark);
+  line-height: 1.5;
+}
+
+.token-hint {
+  font-size: 11px;
+  color: var(--text-dark);
+  text-align: center;
+  line-height: 1.5;
 }
 
 .btn-primary {
@@ -123,11 +170,17 @@ html, body {
   transition: filter .15s;
   width: 100%;
 }
-
-.btn-primary:hover { filter: brightness(1.1); }
+.btn-primary:hover:not(:disabled) { filter: brightness(1.1); }
 .btn-primary:disabled { opacity: .6; cursor: not-allowed; }
 
 .hidden { display: none !important; }
+
+/* loading states */
+.ch-loading, .msg-loading {
+  padding: 12px 16px;
+  color: var(--text-dark);
+  font-size: 13px;
+}
 
 /* ── Main layout ────────────────────────────────────────────── */
 .app {

@@ -13,6 +13,110 @@ pub async fn check_saved_token() -> Option<String> {
     session::load_token()
 }
 
+/// Login with email + password via Discord's auth API
+/// Returns the token on success
+#[tauri::command]
+pub async fn login_email(email: String, password: String) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9013 Chrome/108.0.5359.215 Electron/22.3.26 Safari/537.36")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let body = serde_json::json!({
+        "login": email,
+        "password": password,
+        "undelete": false,
+        "login_source": null,
+        "gift_code_sku_id": null
+    });
+
+    let res = client
+        .post("https://discord.com/api/v10/auth/login")
+        .header("Content-Type", "application/json")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let status = res.status();
+    let json: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
+
+    if let Some(token) = json.get("token").and_then(|v| v.as_str()) {
+        return Ok(token.to_string());
+    }
+
+    // MFA required
+    if json.get("mfa").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return Err("mfa_required".to_string());
+    }
+
+    // Error message from Discord
+    let msg = json.get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Login failed");
+
+    Err(msg.to_string())
+}
+
+/// Get MFA ticket from email+password (returns ticket for use with login_mfa)
+#[tauri::command]
+pub async fn login_email_raw(email: String, password: String) -> Result<serde_json::Value, String> {
+    let client = reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9013 Chrome/108.0.5359.215 Electron/22.3.26 Safari/537.36")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let body = serde_json::json!({
+        "login": email,
+        "password": password,
+        "undelete": false,
+        "login_source": null,
+        "gift_code_sku_id": null
+    });
+
+    let res = client
+        .post("https://discord.com/api/v10/auth/login")
+        .header("Content-Type", "application/json")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    res.json().await.map_err(|e| e.to_string())
+}
+#[tauri::command]
+pub async fn login_mfa(ticket: String, code: String) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9013 Chrome/108.0.5359.215 Electron/22.3.26 Safari/537.36")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let body = serde_json::json!({
+        "ticket": ticket,
+        "mfa_type": "totp",
+        "data": code.trim()
+    });
+
+    let res = client
+        .post("https://discord.com/api/v10/auth/mfa/totp")
+        .header("Content-Type", "application/json")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let json: serde_json::Value = res.json().await.map_err(|e| e.to_string())?;
+
+    if let Some(token) = json.get("token").and_then(|v| v.as_str()) {
+        return Ok(token.to_string());
+    }
+
+    let msg = json.get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("MFA failed");
+    Err(msg.to_string())
+}
+
 #[tauri::command]
 pub async fn login(
     token: String,

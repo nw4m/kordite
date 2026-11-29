@@ -1,100 +1,221 @@
-// Kordite frontend - communicates with Rust backend via Tauri invoke()
-const { invoke, event } = window.__TAURI__;
+// Kordite - Tauri v2 frontend
+// Tauri v2: window.__TAURI__.core.invoke / window.__TAURI__.event.listen
+
+async function getTauri() {
+  // wait for Tauri to inject its globals
+  for (let i = 0; i < 50; i++) {
+    if (window.__TAURI__?.core?.invoke) return window.__TAURI__;
+    await new Promise(r => setTimeout(r, 100));
+  }
+  throw new Error('Tauri not available');
+}
+
+let _invoke, _listen, _emit;
+
+async function invoke(cmd, args) {
+  return _invoke(cmd, args || {});
+}
 
 // ── State ─────────────────────────────────────────────────────
-const state = {
+const S = {
   me: null,
   guilds: [],
   dms: [],
-  currentGuildId: null,  // null = not selected, '' = DM view
+  currentGuildId: null,
   channels: [],
   currentChannelId: null,
-  messages: {},          // { channelId: Message[] }
-  loadingChannel: false,
+  messages: {},
 };
 
-// ── DOM refs ──────────────────────────────────────────────────
+// ── DOM ───────────────────────────────────────────────────────
 const $ = id => document.getElementById(id);
-const loginScreen  = $('login-screen');
-const app          = $('app');
-const tokenInput   = $('token-input');
-const loginBtn     = $('login-btn');
-const loginError   = $('login-error');
-const guildList    = $('guild-list');
-const homeBtn      = $('home-btn');
-const sidebarTitle = $('sidebar-title');
-const channelList  = $('channel-list');
-const userAvatar   = $('user-avatar');
-const userName     = $('user-name');
-const logoutBtn    = $('logout-btn');
-const chatPrefix   = $('chat-prefix');
-const chatName     = $('chat-name');
-const messagesEl   = $('messages');
-const messageInput = $('message-input');
+
+// screens
+const loginScreen   = $('login-screen');
+const appEl         = $('app');
+
+// login tabs
+const tabToken      = $('tab-token');
+const tabEmail      = $('tab-email');
+const paneToken     = $('pane-token');
+const paneEmail     = $('pane-email');
+const paneMfa       = $('pane-mfa');
+
+// token login
+const tokenInput    = $('token-input');
+const loginTokenBtn = $('login-token-btn');
+const tokenError    = $('token-error');
+
+// email login
+const emailInput    = $('email-input');
+const passInput     = $('pass-input');
+const loginEmailBtn = $('login-email-btn');
+const emailError    = $('email-error');
+
+// mfa
+const mfaInput      = $('mfa-input');
+const loginMfaBtn   = $('login-mfa-btn');
+const mfaError      = $('mfa-error');
+let   mfaTicket     = '';
+
+// main UI
+const guildList     = $('guild-list');
+const homeBtn       = $('home-btn');
+const sidebarTitle  = $('sidebar-title');
+const channelList   = $('channel-list');
+const userAvatar    = $('user-avatar');
+const userName      = $('user-name');
+const logoutBtn     = $('logout-btn');
+const chatPrefix    = $('chat-prefix');
+const chatName      = $('chat-name');
+const messagesEl    = $('messages');
+const messageInput  = $('message-input');
 
 // ── Boot ──────────────────────────────────────────────────────
 async function boot() {
-  // check for saved token
+  const tauri = await getTauri();
+  _invoke = tauri.core.invoke;
+  _listen = tauri.event.listen;
+  _emit   = tauri.event.emit;
+
+  // gateway events
+  await _listen('message_create', e => onNewMessage(e.payload));
+  await _listen('message_delete', e => onDeleteMessage(e.payload));
+
+  // check saved token
   try {
     const token = await invoke('check_saved_token');
     if (token) {
-      showApp();
-      await loadInitialData(token);
+      await doLoginWithToken(token, false);
+      return;
     }
-  } catch (e) {
-    console.log('no saved token');
-  }
+  } catch(_) {}
 
-  // gateway events
-  await event.listen('message_create', e => onNewMessage(e.payload));
-  await event.listen('message_delete', e => onDeleteMessage(e.payload));
-  await event.listen('gateway_ready', () => console.log('gateway ready'));
+  loginScreen.classList.remove('hidden');
 }
 
-// ── Login ─────────────────────────────────────────────────────
-loginBtn.addEventListener('click', doLogin);
-tokenInput.addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+// ── Login tabs ────────────────────────────────────────────────
+tabToken.addEventListener('click', () => {
+  tabToken.classList.add('active'); tabEmail.classList.remove('active');
+  paneToken.classList.remove('hidden'); paneEmail.classList.add('hidden'); paneMfa.classList.add('hidden');
+});
+tabEmail.addEventListener('click', () => {
+  tabEmail.classList.add('active'); tabToken.classList.remove('active');
+  paneEmail.classList.remove('hidden'); paneToken.classList.add('hidden'); paneMfa.classList.add('hidden');
+});
 
-async function doLogin() {
-  const token = tokenInput.value.trim();
-  if (!token) return;
+// ── Token login ───────────────────────────────────────────────
+loginTokenBtn.addEventListener('click', () => {
+  const t = tokenInput.value.trim();
+  if (!t) return;
+  doLoginWithToken(t, true);
+});
+tokenInput.addEventListener('keydown', e => { if (e.key === 'Enter') loginTokenBtn.click(); });
 
-  loginBtn.disabled = true;
-  loginBtn.textContent = 'Connecting…';
-  loginError.classList.add('hidden');
-
+async function doLoginWithToken(token, saveNew) {
+  setBusy(loginTokenBtn, true, 'Connecting…');
+  tokenError.classList.add('hidden');
   try {
     const me = await invoke('login', { token });
-    state.me = me;
+    S.me = me;
     showApp();
-    await loadInitialData(token);
-  } catch (err) {
-    loginError.textContent = typeof err === 'string' ? err : 'Login failed';
-    loginError.classList.remove('hidden');
-    loginBtn.disabled = false;
-    loginBtn.textContent = 'Log In';
+    loadInitialData();
+  } catch(err) {
+    tokenError.textContent = String(err);
+    tokenError.classList.remove('hidden');
+    setBusy(loginTokenBtn, false, 'Log In');
+  }
+}
+
+// ── Email login ───────────────────────────────────────────────
+loginEmailBtn.addEventListener('click', doEmailLogin);
+passInput.addEventListener('keydown', e => { if (e.key === 'Enter') doEmailLogin(); });
+
+async function doEmailLogin() {
+  const email = emailInput.value.trim();
+  const pass  = passInput.value;
+  if (!email || !pass) return;
+
+  setBusy(loginEmailBtn, true, 'Logging in…');
+  emailError.classList.add('hidden');
+
+  try {
+    const token = await invoke('login_email', { email, password: pass });
+    // got token directly - proceed
+    const me = await invoke('login', { token });
+    S.me = me;
+    showApp();
+    loadInitialData();
+  } catch(err) {
+    const msg = String(err);
+    if (msg === 'mfa_required') {
+      // need MFA code - server returns ticket in a second call
+      // show MFA pane
+      try {
+        // re-call to get ticket
+        const res = await _invoke('login_email_raw', { email, password: pass });
+        mfaTicket = res.ticket || '';
+      } catch(_) {}
+      paneEmail.classList.add('hidden');
+      paneMfa.classList.remove('hidden');
+      mfaInput.focus();
+    } else {
+      emailError.textContent = msg;
+      emailError.classList.remove('hidden');
+    }
+    setBusy(loginEmailBtn, false, 'Log In');
+  }
+}
+
+// ── MFA login ─────────────────────────────────────────────────
+loginMfaBtn.addEventListener('click', doMfaLogin);
+mfaInput.addEventListener('keydown', e => { if (e.key === 'Enter') doMfaLogin(); });
+
+async function doMfaLogin() {
+  const code = mfaInput.value.trim().replace(/\s/g, '');
+  if (!code) return;
+
+  setBusy(loginMfaBtn, true, 'Verifying…');
+  mfaError.classList.add('hidden');
+
+  try {
+    const token = await invoke('login_mfa', { ticket: mfaTicket, code });
+    const me = await invoke('login', { token });
+    S.me = me;
+    showApp();
+    loadInitialData();
+  } catch(err) {
+    mfaError.textContent = String(err);
+    mfaError.classList.remove('hidden');
+    setBusy(loginMfaBtn, false, 'Verify');
   }
 }
 
 function showApp() {
   loginScreen.classList.add('hidden');
-  app.classList.remove('hidden');
+  appEl.classList.remove('hidden');
 }
 
+function setBusy(btn, busy, label) {
+  btn.disabled = busy;
+  btn.textContent = label;
+}
+
+// ── Main data ─────────────────────────────────────────────────
 async function loadInitialData() {
   try {
-    state.me = await invoke('get_me');
+    S.me = await invoke('get_me');
     renderUserPanel();
-  } catch(e) {}
+  } catch(_) {}
 
   try {
-    state.guilds = await invoke('get_guilds');
+    S.guilds = await invoke('get_guilds');
     renderGuilds();
-  } catch(e) {}
+  } catch(_) {}
 
   try {
-    state.dms = await invoke('get_dms');
-  } catch(e) {}
+    S.dms = await invoke('get_dms');
+  } catch(_) {}
 }
 
 // ── Logout ────────────────────────────────────────────────────
@@ -105,157 +226,148 @@ logoutBtn.addEventListener('click', async () => {
 
 // ── User panel ────────────────────────────────────────────────
 function renderUserPanel() {
-  if (!state.me) return;
-  const me = state.me;
-  userName.textContent = me.global_name || me.username;
-  const avatarUrl = me.avatar
-    ? `https://cdn.discordapp.com/avatars/${me.id}/${me.avatar}.png?size=64`
-    : defaultAvatar(me.id);
-  userAvatar.src = avatarUrl;
-  userAvatar.onerror = () => { userAvatar.src = letterAvatar(me.username); };
+  if (!S.me) return;
+  userName.textContent = S.me.global_name || S.me.username;
+  userAvatar.src = avatarUrl(S.me.id, S.me.avatar, 64);
+  userAvatar.onerror = () => { userAvatar.src = letterAvatar(userName.textContent); };
 }
 
 // ── Guilds ────────────────────────────────────────────────────
 function renderGuilds() {
   guildList.innerHTML = '';
-  for (const guild of state.guilds) {
+  for (const g of S.guilds) {
     const item = document.createElement('div');
     item.className = 'rail-item';
-    item.setAttribute('title', guild.name);
-    if (state.currentGuildId === guild.id) item.classList.add('selected');
+    item.dataset.guildId = g.id;
+    item.setAttribute('title', g.name);
+    if (S.currentGuildId === g.id) item.classList.add('selected');
 
     const icon = document.createElement('div');
     icon.className = 'rail-icon';
 
-    if (guild.icon) {
+    if (g.icon) {
       const img = document.createElement('img');
-      img.src = `https://cdn.discordapp.com/icons/${guild.id}/${guild.icon}.png?size=64`;
-      img.alt = guild.name;
-      img.onerror = () => { icon.textContent = guildLetter(guild.name); };
+      img.src = `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.png?size=64`;
+      img.alt = g.name;
+      img.onerror = () => { icon.textContent = abbrev(g.name); img.remove(); };
       icon.appendChild(img);
     } else {
-      icon.textContent = guildLetter(guild.name);
+      icon.textContent = abbrev(g.name);
     }
 
     item.appendChild(icon);
-    item.addEventListener('click', () => openGuild(guild.id));
+    item.addEventListener('click', () => openGuild(g.id));
     guildList.appendChild(item);
   }
 }
 
-function guildLetter(name) {
-  // discord-style abbreviation: take first letter of each word
-  const words = name.split(/\s+/).filter(Boolean);
+function abbrev(name) {
+  const words = name.trim().split(/\s+/);
   if (words.length === 1) return words[0].charAt(0).toUpperCase();
-  return words.slice(0,2).map(w => w.charAt(0).toUpperCase()).join('');
+  return words.slice(0, 2).map(w => w.charAt(0).toUpperCase()).join('');
 }
 
 // ── Home / DMs ────────────────────────────────────────────────
 homeBtn.addEventListener('click', openDMs);
 
 async function openDMs() {
-  state.currentGuildId = '';
-  state.channels = state.dms.length ? state.dms : await invoke('get_dms').catch(() => []);
-  state.dms = state.channels;
-  state.currentChannelId = null;
+  S.currentGuildId = '';
+  S.currentChannelId = null;
 
-  homeBtn.classList.add('selected');
-  document.querySelectorAll('#guild-list .rail-item').forEach(el => el.classList.remove('selected'));
+  if (!S.dms.length) {
+    try { S.dms = await invoke('get_dms'); } catch(_) {}
+  }
+  S.channels = S.dms;
 
+  setRailSelected('');
   sidebarTitle.textContent = 'Direct Messages';
-  renderChannels();
   chatPrefix.textContent = '';
   chatName.textContent = 'Direct Messages';
-  messagesEl.innerHTML = '<div class="empty-state"><h2>Direct Messages</h2><p>Select a conversation</p></div>';
+  messagesEl.innerHTML = emptyState('', 'Direct Messages', 'Pick a conversation from the left');
   messageInput.disabled = true;
+  messageInput.placeholder = 'Select a conversation…';
+  renderChannels();
 }
 
-// ── Guild channels ────────────────────────────────────────────
 async function openGuild(guildId) {
-  state.currentGuildId = guildId;
-  state.currentChannelId = null;
+  S.currentGuildId = guildId;
+  S.currentChannelId = null;
 
-  homeBtn.classList.remove('selected');
-  document.querySelectorAll('#guild-list .rail-item').forEach(el => {
-    el.classList.toggle('selected',
-      el.getAttribute('title') === state.guilds.find(g => g.id === guildId)?.name);
-  });
-
-  const guild = state.guilds.find(g => g.id === guildId);
-  sidebarTitle.textContent = guild?.name || '';
-
-  channelList.innerHTML = '<div class="loading">Loading…</div>';
-  chatName.textContent = 'Select a channel';
+  setRailSelected(guildId);
+  const g = S.guilds.find(x => x.id === guildId);
+  sidebarTitle.textContent = g?.name || '';
+  channelList.innerHTML = '<div class="ch-loading">Loading…</div>';
   chatPrefix.textContent = '#';
+  chatName.textContent = 'Select a channel';
   messagesEl.innerHTML = '';
   messageInput.disabled = true;
 
   try {
-    state.channels = await invoke('get_channels', { guildId });
+    S.channels = await invoke('get_channels', { guildId });
     renderChannels();
   } catch(e) {
-    channelList.innerHTML = '<div class="loading">Failed to load channels</div>';
+    channelList.innerHTML = `<div class="ch-loading">Error: ${e}</div>`;
   }
 }
 
+function setRailSelected(guildId) {
+  homeBtn.classList.toggle('selected', guildId === '');
+  document.querySelectorAll('#guild-list .rail-item').forEach(el => {
+    el.classList.toggle('selected', el.dataset.guildId === guildId);
+  });
+}
+
+// ── Render sidebar channels ───────────────────────────────────
 function renderChannels() {
   channelList.innerHTML = '';
-  const inDM = state.currentGuildId === '';
+  const inDM = S.currentGuildId === '';
 
   if (inDM) {
-    for (const ch of state.channels) {
-      const name = dmName(ch);
-      const row = document.createElement('div');
-      row.className = 'dm-row';
-      if (ch.id === state.currentChannelId) row.classList.add('selected');
+    for (const ch of S.channels) {
+      const name = dmDisplayName(ch);
+      const row  = document.createElement('div');
+      row.className = 'dm-row' + (ch.id === S.currentChannelId ? ' selected' : '');
 
-      const avatarEl = document.createElement('img');
-      avatarEl.className = 'dm-avatar';
-      avatarEl.src = dmAvatar(ch);
-      avatarEl.onerror = () => { avatarEl.src = letterAvatar(name); };
+      const av = document.createElement('img');
+      av.className = 'dm-avatar';
+      av.src = dmAvatarUrl(ch);
+      av.onerror = () => { av.src = letterAvatar(name); };
 
-      const nameEl = document.createElement('div');
-      nameEl.className = 'dm-name';
-      nameEl.textContent = name;
+      const nm = document.createElement('div');
+      nm.className = 'dm-name';
+      nm.textContent = name;
 
-      row.appendChild(avatarEl);
-      row.appendChild(nameEl);
+      row.appendChild(av); row.appendChild(nm);
       row.addEventListener('click', () => openChannel(ch.id, name, true));
       channelList.appendChild(row);
     }
     return;
   }
 
-  // guild channels - show categories
-  let lastCategory = null;
-  const textTypes = new Set([0, 1, 3, 5]);
-
-  for (const ch of state.channels) {
-    if (ch.type === 4) {
-      // category header
+  // guild channels with category headers
+  const TEXT_TYPES = new Set([0, 1, 3, 5]);
+  for (const ch of S.channels) {
+    if (ch.channel_type === 4) {
       const cat = document.createElement('div');
       cat.className = 'channel-category';
       cat.textContent = ch.name || '';
       channelList.appendChild(cat);
-      lastCategory = ch.id;
       continue;
     }
-    if (!textTypes.has(ch.type)) continue;
+    if (!TEXT_TYPES.has(ch.channel_type)) continue;
 
-    const row = document.createElement('div');
-    row.className = 'channel-row';
-    if (ch.id === state.currentChannelId) row.classList.add('selected');
+    const row  = document.createElement('div');
+    row.className = 'channel-row' + (ch.id === S.currentChannelId ? ' selected' : '');
 
     const icon = document.createElement('span');
     icon.className = 'ch-icon';
-    icon.textContent = ch.type === 5 ? '📢' : '#';
+    icon.textContent = ch.channel_type === 5 ? '📢' : '#';
 
-    const nameEl = document.createElement('span');
-    nameEl.className = 'ch-name';
-    nameEl.textContent = ch.name || 'unknown';
+    const nm = document.createElement('span');
+    nm.className = 'ch-name';
+    nm.textContent = ch.name || 'unknown';
 
-    row.appendChild(icon);
-    row.appendChild(nameEl);
+    row.appendChild(icon); row.appendChild(nm);
     row.addEventListener('click', () => openChannel(ch.id, ch.name || '', false));
     channelList.appendChild(row);
   }
@@ -263,243 +375,186 @@ function renderChannels() {
 
 // ── Open channel ──────────────────────────────────────────────
 async function openChannel(channelId, name, isDM) {
-  state.currentChannelId = channelId;
-  state.loadingChannel = true;
-
+  S.currentChannelId = channelId;
   chatPrefix.textContent = isDM ? '@' : '#';
   chatName.textContent = name;
   messageInput.placeholder = `Message ${isDM ? '@' : '#'}${name}`;
   messageInput.disabled = false;
 
-  // highlight selected
-  document.querySelectorAll('.channel-row, .dm-row').forEach(el => el.classList.remove('selected'));
-  event.emit && null; // no-op
+  renderChannels(); // refresh selected state
 
-  // re-render to show selection
-  renderChannels();
-
-  // show cached or load
-  if (state.messages[channelId]) {
+  if (S.messages[channelId]) {
     renderMessages(channelId);
-  } else {
-    messagesEl.innerHTML = '<div class="loading">Loading messages…</div>';
-    try {
-      const msgs = await invoke('get_messages', { channelId });
-      state.messages[channelId] = msgs;
-      renderMessages(channelId);
-    } catch(e) {
-      messagesEl.innerHTML = `<div class="loading">Failed to load messages</div>`;
-    }
+    return;
   }
-  state.loadingChannel = false;
+
+  messagesEl.innerHTML = '<div class="msg-loading">Loading…</div>';
+  try {
+    const msgs = await invoke('get_messages', { channelId });
+    S.messages[channelId] = msgs;
+    renderMessages(channelId);
+  } catch(e) {
+    messagesEl.innerHTML = `<div class="msg-loading">Failed: ${e}</div>`;
+  }
 }
 
 // ── Render messages ───────────────────────────────────────────
 function renderMessages(channelId) {
-  const msgs = state.messages[channelId] || [];
+  const msgs = S.messages[channelId] || [];
   messagesEl.innerHTML = '';
 
-  if (msgs.length === 0) {
-    const name = chatName.textContent;
-    messagesEl.innerHTML = `
-      <div class="empty-state">
-        <h2>${chatPrefix.textContent}${name}</h2>
-        <p>No messages here yet. Say hello!</p>
-      </div>`;
+  if (!msgs.length) {
+    messagesEl.innerHTML = emptyState(
+      chatPrefix.textContent, chatName.textContent,
+      'Be the first to send a message!'
+    );
     return;
   }
 
-  let lastAuthorId = null;
-  let lastTimestamp = null;
-
+  let lastAuthorId = null, lastTs = null;
   for (const msg of msgs) {
-    const myId = state.me?.id;
-    const isMention = msg.mention_everyone ||
-      (msg.mentions || []).some(u => u.id === myId);
-
-    const ts = new Date(msg.timestamp);
-    const timeDiff = lastTimestamp ? (ts - lastTimestamp) / 1000 / 60 : 999;
-    const grouped = msg.author.id === lastAuthorId && timeDiff < 5;
-
-    const el = document.createElement('div');
-    el.className = 'message' + (isMention ? ' mention' : '') + (grouped ? ' grouped' : '');
-    el.dataset.msgId = msg.id;
-
-    const avatarUrl = msg.author.avatar
-      ? `https://cdn.discordapp.com/avatars/${msg.author.id}/${msg.author.avatar}.png?size=40`
-      : defaultAvatar(msg.author.id);
-
-    const displayName = msg.member?.nick || msg.author.global_name || msg.author.username;
-
-    el.innerHTML = `
-      <img class="msg-avatar" src="${avatarUrl}" alt="${escHtml(displayName)}"
-           onerror="this.src='${letterAvatar(displayName)}'">
-      <div class="msg-body">
-        <div class="msg-header">
-          <span class="msg-author">${escHtml(displayName)}</span>
-          <span class="msg-time">${formatTime(ts)}</span>
-        </div>
-        <div class="msg-content">${formatContent(msg.content)}</div>
-        ${msg.attachments?.map(a =>
-          `<div class="msg-attachment">📎 <a href="${a.url}" target="_blank">${escHtml(a.filename)}</a></div>`
-        ).join('') || ''}
-      </div>`;
-
-    messagesEl.appendChild(el);
+    messagesEl.appendChild(buildMessageEl(msg, lastAuthorId, lastTs));
     lastAuthorId = msg.author.id;
-    lastTimestamp = ts;
+    lastTs = new Date(msg.timestamp);
   }
-
   scrollToBottom();
+}
+
+function buildMessageEl(msg, lastAuthorId, lastTs) {
+  const myId   = S.me?.id;
+  const isMention = msg.mention_everyone || (msg.mentions || []).some(u => u.id === myId);
+  const ts     = new Date(msg.timestamp);
+  const diff   = lastTs ? (ts - lastTs) / 60000 : 999;
+  const grouped = msg.author.id === lastAuthorId && diff < 5;
+
+  const displayName = msg.member?.nick || msg.author.global_name || msg.author.username;
+  const avSrc = avatarUrl(msg.author.id, msg.author.avatar, 40);
+
+  const el = document.createElement('div');
+  el.className = 'message' + (isMention ? ' mention' : '') + (grouped ? ' grouped' : '');
+  el.dataset.msgId = msg.id;
+
+  el.innerHTML = `
+    <img class="msg-avatar" src="${avSrc}" alt=""
+         onerror="this.src='${letterAvatar(displayName)}'">
+    <div class="msg-body">
+      <div class="msg-header">
+        <span class="msg-author">${esc(displayName)}</span>
+        <span class="msg-time">${fmtTime(ts)}</span>
+      </div>
+      <div class="msg-content">${fmtContent(msg.content)}</div>
+      ${(msg.attachments || []).map(a =>
+        `<div class="msg-attachment">📎 <a href="${a.url}" target="_blank">${esc(a.filename)}</a></div>`
+      ).join('')}
+    </div>`;
+  return el;
 }
 
 // ── Gateway events ────────────────────────────────────────────
 function onNewMessage(msg) {
   const ch = msg.channel_id;
-  if (!state.messages[ch]) state.messages[ch] = [];
-  // avoid duplicates
-  if (state.messages[ch].some(m => m.id === msg.id)) return;
-  state.messages[ch].push(msg);
-  if (ch === state.currentChannelId) {
-    appendMessage(msg);
-    scrollToBottom();
-  }
-}
+  if (!S.messages[ch]) S.messages[ch] = [];
+  if (S.messages[ch].some(m => m.id === msg.id)) return;
+  S.messages[ch].push(msg);
+  if (ch !== S.currentChannelId) return;
 
-function appendMessage(msg) {
-  const myId = state.me?.id;
-  const isMention = msg.mention_everyone ||
-    (msg.mentions || []).some(u => u.id === myId);
-
-  const msgs = state.messages[msg.channel_id] || [];
-  const idx = msgs.indexOf(msg);
-  const prev = idx > 0 ? msgs[idx - 1] : null;
-  const ts = new Date(msg.timestamp);
+  const msgs = S.messages[ch];
+  const prev = msgs[msgs.length - 2] || null;
   const prevTs = prev ? new Date(prev.timestamp) : null;
-  const timeDiff = prevTs ? (ts - prevTs) / 1000 / 60 : 999;
-  const grouped = prev && prev.author.id === msg.author.id && timeDiff < 5;
-
-  const avatarUrl = msg.author.avatar
-    ? `https://cdn.discordapp.com/avatars/${msg.author.id}/${msg.author.avatar}.png?size=40`
-    : defaultAvatar(msg.author.id);
-
-  const displayName = msg.member?.nick || msg.author.global_name || msg.author.username;
-
-  const el = document.createElement('div');
-  el.className = 'message' + (isMention ? ' mention' : '') + (grouped ? ' grouped' : '');
-  el.dataset.msgId = msg.id;
-  el.innerHTML = `
-    <img class="msg-avatar" src="${avatarUrl}" alt=""
-         onerror="this.src='${letterAvatar(displayName)}'">
-    <div class="msg-body">
-      <div class="msg-header">
-        <span class="msg-author">${escHtml(displayName)}</span>
-        <span class="msg-time">${formatTime(ts)}</span>
-      </div>
-      <div class="msg-content">${formatContent(msg.content)}</div>
-      ${msg.attachments?.map(a =>
-        `<div class="msg-attachment">📎 <a href="${a.url}" target="_blank">${escHtml(a.filename)}</a></div>`
-      ).join('') || ''}
-    </div>`;
-
-  // remove empty state if present
   const empty = messagesEl.querySelector('.empty-state');
   if (empty) empty.remove();
-
-  messagesEl.appendChild(el);
+  messagesEl.appendChild(buildMessageEl(msg,
+    prev?.author?.id || null, prevTs));
+  scrollToBottom();
 }
 
 function onDeleteMessage({ id, channel_id }) {
-  if (state.messages[channel_id]) {
-    state.messages[channel_id] = state.messages[channel_id].filter(m => m.id !== id);
+  if (S.messages[channel_id]) {
+    S.messages[channel_id] = S.messages[channel_id].filter(m => m.id !== id);
   }
-  const el = messagesEl.querySelector(`[data-msg-id="${id}"]`);
-  if (el) el.remove();
+  messagesEl.querySelector(`[data-msg-id="${id}"]`)?.remove();
 }
 
-// ── Send message ──────────────────────────────────────────────
+// ── Send ──────────────────────────────────────────────────────
 messageInput.addEventListener('keydown', async e => {
-  if (e.key !== 'Enter' || e.shiftKey) return;
+  if (e.key !== 'Enter' || e.shiftKey || !S.currentChannelId) return;
   const content = messageInput.value.trim();
-  if (!content || !state.currentChannelId) return;
+  if (!content) return;
   messageInput.value = '';
   try {
-    await invoke('send_message', { channelId: state.currentChannelId, content });
-  } catch(err) {
-    console.error('send failed:', err);
-  }
+    await invoke('send_message', { channelId: S.currentChannelId, content });
+  } catch(err) { console.error('send:', err); }
 });
 
 // ── Helpers ───────────────────────────────────────────────────
-function escHtml(str) {
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+function avatarUrl(userId, hash, size) {
+  if (hash) return `https://cdn.discordapp.com/avatars/${userId}/${hash}.png?size=${size}`;
+  const idx = Number(BigInt(userId || '0') % 6n);
+  return `https://cdn.discordapp.com/embed/avatars/${idx}.png`;
 }
 
-function formatTime(date) {
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+function dmDisplayName(ch) {
+  if (ch.channel_type === 1) {
+    const r = (ch.recipients || [])[0];
+    if (r) return r.global_name || r.username;
+  }
+  if (ch.channel_type === 3) {
+    if (ch.name) return ch.name;
+    return (ch.recipients || []).map(r => r.global_name || r.username).join(', ') || 'Group DM';
+  }
+  return ch.name || 'Direct Message';
 }
 
-function formatContent(text) {
+function dmAvatarUrl(ch) {
+  if (ch.channel_type === 1) {
+    const r = (ch.recipients || [])[0];
+    if (r) return avatarUrl(r.id, r.avatar, 32);
+  }
+  if (ch.channel_type === 3 && ch.icon) {
+    return `https://cdn.discordapp.com/channel-icons/${ch.id}/${ch.icon}.png?size=32`;
+  }
+  return letterAvatar(dmDisplayName(ch));
+}
+
+function letterAvatar(name) {
+  const letter = (name || '?').charAt(0).toUpperCase();
+  const palette = ['#1a72e8','#2fb87a','#ef5561','#e8a33d','#54abff','#eb459e','#9c59d1'];
+  const color = palette[letter.charCodeAt(0) % palette.length];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">
+    <circle cx="20" cy="20" r="20" fill="${color}"/>
+    <text x="20" y="27" text-anchor="middle" font-size="18"
+          font-family="system-ui,sans-serif" font-weight="bold" fill="white">${letter}</text></svg>`;
+  return 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svg)));
+}
+
+function esc(s) {
+  return String(s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function fmtTime(d) {
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function fmtContent(text) {
   if (!text) return '';
-  let s = escHtml(text);
-  // linkify URLs
+  let s = esc(text);
   s = s.replace(/(https?:\/\/[^\s<>"]+)/g, '<a href="$1" target="_blank">$1</a>');
-  // bold **text**
   s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-  // italic *text*
   s = s.replace(/\*(.+?)\*/g, '<em>$1</em>');
-  // inline code `text`
-  s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
-  // mentions <@id>
-  s = s.replace(/&lt;@!?(\d+)&gt;/g, '<span style="color:var(--accent);background:rgba(26,114,232,.2);padding:0 2px;border-radius:3px;">@user</span>');
-  // newlines
+  s = s.replace(/`([^`\n]+)`/g, '<code style="background:rgba(255,255,255,.1);padding:1px 4px;border-radius:3px">$1</code>');
+  s = s.replace(/&lt;@!?(\d+)&gt;/g,
+    '<span style="color:var(--accent);background:rgba(26,114,232,.2);padding:0 2px;border-radius:3px;cursor:default">@user</span>');
   s = s.replace(/\n/g, '<br>');
   return s;
 }
 
-function dmName(ch) {
-  if (ch.name) return ch.name;
-  if (ch.recipients && ch.recipients.length > 0) {
-    if (ch.type === 1) {
-      const r = ch.recipients[0];
-      return r.global_name || r.username;
-    }
-    return ch.recipients.map(r => r.global_name || r.username).join(', ');
-  }
-  return 'Direct Message';
-}
-
-function dmAvatar(ch) {
-  if (ch.type === 1 && ch.recipients?.[0]) {
-    const r = ch.recipients[0];
-    if (r.avatar) return `https://cdn.discordapp.com/avatars/${r.id}/${r.avatar}.png?size=32`;
-    return defaultAvatar(r.id);
-  }
-  if (ch.type === 3 && ch.icon) {
-    return `https://cdn.discordapp.com/channel-icons/${ch.id}/${ch.icon}.png?size=32`;
-  }
-  return letterAvatar(dmName(ch));
-}
-
-function defaultAvatar(userId) {
-  const idx = (BigInt(userId || '0') >> 22n) % 6n;
-  return `https://cdn.discordapp.com/embed/avatars/${idx}.png`;
-}
-
-function letterAvatar(name) {
-  // generate a data-URL with the first letter as fallback
-  const letter = (name || '?').charAt(0).toUpperCase();
-  const colors = ['#1a72e8','#2fb87a','#ef5561','#e8a33d','#54abff','#eb459e','#9c59d1'];
-  const color = colors[letter.charCodeAt(0) % colors.length];
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">
-    <circle cx="20" cy="20" r="20" fill="${color}"/>
-    <text x="20" y="27" text-anchor="middle" font-size="18" font-family="system-ui"
-          font-weight="bold" fill="white">${letter}</text></svg>`;
-  return 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svg)));
+function emptyState(prefix, name, sub) {
+  return `<div class="empty-state">
+    <div style="font-size:48px">${prefix === '@' ? '💬' : '#'}</div>
+    <h2>${esc(prefix)}${esc(name)}</h2>
+    <p>${esc(sub)}</p>
+  </div>`;
 }
 
 function scrollToBottom() {
@@ -507,4 +562,6 @@ function scrollToBottom() {
 }
 
 // ── Start ─────────────────────────────────────────────────────
-boot();
+boot().catch(err => {
+  document.body.innerHTML = `<div style="color:red;padding:20px">Boot error: ${err}</div>`;
+});

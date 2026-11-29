@@ -14,6 +14,9 @@ pub fn run() {
         .manage(state::AppState::default())
         .invoke_handler(tauri::generate_handler![
             commands::login,
+            commands::login_email,
+            commands::login_email_raw,
+            commands::login_mfa,
             commands::logout,
             commands::get_guilds,
             commands::get_channels,

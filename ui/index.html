@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" dir="ltr">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -8,31 +8,77 @@
 </head>
 <body>
 
-<!-- Login Screen -->
-<div id="login-screen" class="login-screen">
+<!-- ── Login Screen ─────────────────────────────────────────── -->
+<div id="login-screen" class="login-screen hidden">
   <div class="login-box">
-    <h1>Welcome back!</h1>
-    <p class="login-sub">We're so excited to see you again!</p>
 
-    <div class="form-group">
-      <label>TOKEN</label>
-      <input type="password" id="token-input" placeholder="Enter your Discord token" autocomplete="off">
+    <div class="login-logo">
+      <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
+        <circle cx="24" cy="24" r="24" fill="#1a72e8"/>
+        <text x="24" y="32" text-anchor="middle" font-size="22"
+              font-family="system-ui" font-weight="bold" fill="white">K</text>
+      </svg>
+    </div>
+    <h1>Welcome back!</h1>
+    <p class="login-sub">Sign in to continue to Kordite</p>
+
+    <!-- tabs -->
+    <div class="login-tabs">
+      <button class="login-tab active" id="tab-email">Email</button>
+      <button class="login-tab" id="tab-token">Token</button>
     </div>
 
-    <div id="login-error" class="login-error hidden"></div>
+    <!-- Email + Password pane -->
+    <div id="pane-email">
+      <div class="form-group">
+        <label>EMAIL</label>
+        <input type="email" id="email-input" placeholder="you@example.com" autocomplete="email">
+      </div>
+      <div class="form-group">
+        <label>PASSWORD</label>
+        <input type="password" id="pass-input" placeholder="••••••••" autocomplete="current-password">
+      </div>
+      <div id="email-error" class="login-error hidden"></div>
+      <button id="login-email-btn" class="btn-primary">Log In</button>
+    </div>
 
-    <button id="login-btn" class="btn-primary">Log In</button>
+    <!-- MFA pane (shown after email/pass succeeds but needs 2FA) -->
+    <div id="pane-mfa" class="hidden">
+      <p class="mfa-hint">Two-factor authentication is enabled on your account.<br>Enter your authenticator code:</p>
+      <div class="form-group">
+        <label>AUTHENTICATION CODE</label>
+        <input type="text" id="mfa-input" placeholder="123456"
+               maxlength="6" autocomplete="one-time-code" inputmode="numeric">
+      </div>
+      <div id="mfa-error" class="login-error hidden"></div>
+      <button id="login-mfa-btn" class="btn-primary">Verify</button>
+    </div>
+
+    <!-- Token pane -->
+    <div id="pane-token" class="hidden">
+      <div class="form-group">
+        <label>USER TOKEN</label>
+        <input type="password" id="token-input" placeholder="Paste your token here" autocomplete="off">
+      </div>
+      <div id="token-error" class="login-error hidden"></div>
+      <button id="login-token-btn" class="btn-primary">Log In</button>
+      <p class="token-hint">
+        Your token is never sent anywhere except Discord's servers.
+        It's stored securely in your OS keychain.
+      </p>
+    </div>
+
   </div>
 </div>
 
-<!-- Main App -->
+<!-- ── Main App ──────────────────────────────────────────────── -->
 <div id="app" class="app hidden">
 
   <!-- Server Rail -->
   <div class="rail" id="rail">
     <div class="rail-item home-btn" id="home-btn" title="Direct Messages">
       <div class="rail-icon home-icon">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
           <path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/>
         </svg>
       </div>
@@ -43,17 +89,17 @@
 
   <!-- Sidebar -->
   <div class="sidebar">
-    <div class="sidebar-header" id="sidebar-header">
+    <div class="sidebar-header">
       <span id="sidebar-title">Direct Messages</span>
     </div>
     <div class="channel-list" id="channel-list"></div>
-    <div class="user-panel" id="user-panel">
+    <div class="user-panel">
       <img class="user-avatar" id="user-avatar" src="" alt="">
       <div class="user-info">
-        <div class="user-name" id="user-name"></div>
+        <div class="user-name" id="user-name">…</div>
         <div class="user-status">Online</div>
       </div>
-      <button class="icon-btn" id="logout-btn" title="Logout">
+      <button class="icon-btn" id="logout-btn" title="Log out">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
           <path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/>
         </svg>
@@ -61,21 +107,22 @@
     </div>
   </div>
 
-  <!-- Chat Area -->
+  <!-- Chat -->
   <div class="chat">
     <div class="chat-header">
       <span class="chat-header-prefix" id="chat-prefix">#</span>
       <span class="chat-header-name" id="chat-name">Select a channel</span>
     </div>
-
-    <div class="messages" id="messages"></div>
-
+    <div class="messages" id="messages">
+      <div class="empty-state">
+        <div style="font-size:48px">💬</div>
+        <h2>Kordite</h2>
+        <p>Select a server and channel to start chatting</p>
+      </div>
+    </div>
     <div class="input-area">
-      <input type="text"
-             id="message-input"
-             class="message-input"
-             placeholder="Select a channel first…"
-             disabled>
+      <input type="text" id="message-input" class="message-input"
+             placeholder="Select a channel first…" disabled>
     </div>
   </div>
 
