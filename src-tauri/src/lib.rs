@@ -8,20 +8,23 @@ mod state;
 
 use tauri::Manager;
 
-// embed entire frontend at compile time
+// whole frontend embedded at compile time
 static INDEX_HTML: &[u8] = include_bytes!("../../ui/index.html");
+static APP_JS:    &[u8] = include_bytes!("../../ui/app.js");
+static STYLE_CSS: &[u8] = include_bytes!("../../ui/style.css");
 
-/// Write the embedded HTML to a temp dir so Tauri's frontendDist can find it.
-/// Returns the path to the temp dir.
-fn extract_ui() -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join("kordite-ui");
-    std::fs::create_dir_all(&dir).ok();
+/// Write embedded UI files to /tmp/kordite-ui so Tauri's frontendDist can serve them.
+/// This runs before Tauri starts, so the files are always there.
+fn extract_ui() {
+    let dir = std::path::Path::new("/tmp/kordite-ui");
+    std::fs::create_dir_all(dir).ok();
     std::fs::write(dir.join("index.html"), INDEX_HTML).ok();
-    dir
+    std::fs::write(dir.join("app.js"),     APP_JS).ok();
+    std::fs::write(dir.join("style.css"),  STYLE_CSS).ok();
 }
 
 pub fn run() {
-    let ui_dir = extract_ui();
+    extract_ui();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -40,17 +43,7 @@ pub fn run() {
             commands::get_me,
             commands::check_saved_token,
         ])
-        .setup(move |app| {
-            tauri::WebviewWindowBuilder::new(
-                app,
-                "main",
-                tauri::WebviewUrl::App("index.html".into()),
-            )
-            .title("Kordite")
-            .inner_size(1020.0, 660.0)
-            .min_inner_size(680.0, 440.0)
-            .build()?;
-
+        .setup(|app| {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 state::start_gateway_listener(handle).await;
@@ -58,5 +51,5 @@ pub fn run() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .expect("tauri error");
 }

@@ -3,13 +3,12 @@
   "version": "0.14.0",
   "identifier": "com.kordite.app",
   "build": {
-    "frontendDist": "/tmp/kordite-ui"
+    "frontendDist": "../ui"
   },
   "app": {
     "withGlobalTauri": true,
     "security": {
-      "csp": null,
-      "dangerousDisableAssetCspModification": true
+      "csp": null
     }
   },
   "bundle": {
