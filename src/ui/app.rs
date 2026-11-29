@@ -297,9 +297,9 @@ impl App {
     }
 
     fn draw_main(&mut self, ctx: &egui::Context) {
-        // ── server bar (left, 72px) ──────────────────────────────────────
+        // ── server bar (left, 64px) - Serein RAIL_WIDTH ─────────────────
         SidePanel::left("server_bar")
-            .exact_width(72.0)
+            .exact_width(widgets::RAIL_WIDTH)
             .resizable(false)
             .frame(Frame::none().fill(DiscordTheme::BG_DARKEST))
             .show(ctx, |ui| {

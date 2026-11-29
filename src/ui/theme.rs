@@ -1,32 +1,39 @@
+// Colors copied directly from Serein's design.rs (Standard Dark variant)
+// https://github.com/ViceVerse-cz/Serein/blob/main/crates/ui/src/design.rs
 use egui::{Color32, Context, CornerRadius, Visuals, Margin, FontData, FontDefinitions, FontFamily};
 
 pub struct DiscordTheme;
 
 impl DiscordTheme {
-    pub const BG_DARKEST:  Color32 = Color32::from_rgb(0x1e, 0x1f, 0x22);
-    pub const BG_DARK:     Color32 = Color32::from_rgb(0x2b, 0x2d, 0x31);
-    pub const BG_MID:      Color32 = Color32::from_rgb(0x31, 0x33, 0x38);
-    pub const BG_INPUT:    Color32 = Color32::from_rgb(0x38, 0x3a, 0x40);
-    pub const BG_HOVER:    Color32 = Color32::from_rgb(0x40, 0x42, 0x49);
-    pub const BG_SELECTED: Color32 = Color32::from_rgb(0x40, 0x42, 0x49);
+    // Serein Standard Dark palette - exact values from their builtin_colors()
+    pub const BG_DARKEST:  Color32 = Color32::from_rgb(0x0e, 0x0e, 0x10); // base
+    pub const BG_DARK:     Color32 = Color32::from_rgb(0x14, 0x14, 0x16); // sidebar
+    pub const BG_MID:      Color32 = Color32::from_rgb(0x18, 0x18, 0x1b); // chat
+    pub const BG_INPUT:    Color32 = Color32::from_rgb(0x20, 0x20, 0x23); // raised
+    pub const BG_HOVER:    Color32 = Color32::from_rgb(0x24, 0x24, 0x27); // hover
+    pub const BG_SELECTED: Color32 = Color32::from_rgb(0x2e, 0x2e, 0x32); // selected
+    pub const BORDER:      Color32 = Color32::from_rgb(0x27, 0x27, 0x2a); // border
 
-    pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xf2, 0xf3, 0xf5);
-    pub const TEXT_MUTED:   Color32 = Color32::from_rgb(0xb5, 0xba, 0xc1);
-    pub const TEXT_DARK:    Color32 = Color32::from_rgb(0x80, 0x84, 0x8e);
+    // Text
+    pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xed, 0xed, 0xef); // text_strong
+    pub const TEXT_MUTED:   Color32 = Color32::from_rgb(0xcf, 0xcf, 0xd4); // text
+    pub const TEXT_DARK:    Color32 = Color32::from_rgb(0x94, 0x94, 0x9c); // muted
 
-    pub const BLURPLE:     Color32 = Color32::from_rgb(0x58, 0x65, 0xf2);
-    pub const GREEN:       Color32 = Color32::from_rgb(0x23, 0xa5, 0x59);
-    pub const RED:         Color32 = Color32::from_rgb(0xed, 0x42, 0x45);
-    pub const YELLOW:      Color32 = Color32::from_rgb(0xf0, 0xb1, 0x32);
+    // Accent - Serein azure
+    pub const BLURPLE:     Color32 = Color32::from_rgb(0x1a, 0x72, 0xe8); // accent
+    pub const GREEN:       Color32 = Color32::from_rgb(0x2f, 0xb8, 0x7a); // positive
+    pub const RED:         Color32 = Color32::from_rgb(0xef, 0x55, 0x61); // danger
+    pub const YELLOW:      Color32 = Color32::from_rgb(0xe8, 0xa3, 0x3d); // warning
+    pub const LINK:        Color32 = Color32::from_rgb(0x54, 0xab, 0xff); // link
 
-    pub const MENTION_BG:  Color32 = Color32::from_rgba_premultiplied(0x3c, 0x34, 0x16, 0xcc);
-    pub const MENTION_BAR: Color32 = Color32::from_rgb(0xf0, 0xb1, 0x32);
+    // Mention
+    // mention_bg: rgba(0x1a72e8, alpha=76) - premultiplied
+    pub const MENTION_BG:  Color32 = Color32::from_rgba_premultiplied(0x07, 0x22, 0x46, 0x4c);
+    pub const MENTION_BAR: Color32 = Color32::from_rgb(0xbc, 0xd9, 0xff); // mention_text
 }
 
 pub fn apply(ctx: &Context) {
     // ── fonts ──────────────────────────────────────────────────────────
-    // embed Noto Sans (Latin/Cyrillic/Greek) + Noto Sans Arabic
-    // so channel names, usernames, and messages in any script render correctly
     let mut fonts = FontDefinitions::default();
 
     fonts.font_data.insert(
@@ -38,8 +45,6 @@ pub fn apply(ctx: &Context) {
         FontData::from_static(include_bytes!("../../assets/NotoSansArabic.ttf")).into(),
     );
 
-    // push both fonts as fallbacks for Proportional and Monospace families
-    // NotoSans first (covers most Latin), then Arabic as fallback
     if let Some(proportional) = fonts.families.get_mut(&FontFamily::Proportional) {
         proportional.insert(0, "NotoSans".to_owned());
         proportional.push("NotoSansArabic".to_owned());
@@ -50,40 +55,50 @@ pub fn apply(ctx: &Context) {
     }
 
     ctx.set_fonts(fonts);
+
+    // ── visuals ────────────────────────────────────────────────────────
     let mut visuals = Visuals::dark();
 
-    visuals.window_fill = DiscordTheme::BG_MID;
-    visuals.panel_fill  = DiscordTheme::BG_MID;
-    visuals.faint_bg_color   = DiscordTheme::BG_DARK;
-    visuals.extreme_bg_color = DiscordTheme::BG_INPUT;
+    visuals.window_fill       = DiscordTheme::BG_MID;
+    visuals.panel_fill        = DiscordTheme::BG_MID;
+    visuals.faint_bg_color    = DiscordTheme::BG_DARK;
+    visuals.extreme_bg_color  = DiscordTheme::BG_INPUT;
 
+    // Serein uses r=8 for inputs/controls (CONTROL_RADIUS)
     let r4 = CornerRadius::same(4);
+    let r8 = CornerRadius::same(8);
 
-    visuals.widgets.noninteractive.bg_fill = DiscordTheme::BG_DARK;
+    visuals.widgets.noninteractive.bg_fill        = DiscordTheme::BG_DARK;
     visuals.widgets.noninteractive.fg_stroke.color = DiscordTheme::TEXT_MUTED;
-    visuals.widgets.noninteractive.corner_radius = r4;
+    visuals.widgets.noninteractive.corner_radius  = r4;
+    visuals.widgets.noninteractive.bg_stroke.color = DiscordTheme::BORDER;
+    visuals.widgets.noninteractive.bg_stroke.width = 1.0;
 
-    visuals.widgets.inactive.bg_fill = DiscordTheme::BG_INPUT;
+    visuals.widgets.inactive.bg_fill        = DiscordTheme::BG_INPUT;
     visuals.widgets.inactive.fg_stroke.color = DiscordTheme::TEXT_MUTED;
-    visuals.widgets.inactive.corner_radius = r4;
+    visuals.widgets.inactive.corner_radius  = r8;
 
-    visuals.widgets.hovered.bg_fill = DiscordTheme::BG_HOVER;
+    visuals.widgets.hovered.bg_fill        = DiscordTheme::BG_HOVER;
     visuals.widgets.hovered.fg_stroke.color = DiscordTheme::TEXT_PRIMARY;
-    visuals.widgets.hovered.corner_radius = r4;
+    visuals.widgets.hovered.corner_radius  = r8;
 
-    visuals.widgets.active.bg_fill = DiscordTheme::BLURPLE;
+    visuals.widgets.active.bg_fill        = DiscordTheme::BLURPLE;
     visuals.widgets.active.fg_stroke.color = DiscordTheme::TEXT_PRIMARY;
-    visuals.widgets.active.corner_radius = r4;
+    visuals.widgets.active.corner_radius  = r8;
 
-    visuals.selection.bg_fill = DiscordTheme::BLURPLE;
+    visuals.selection.bg_fill      = DiscordTheme::BLURPLE;
     visuals.selection.stroke.color = DiscordTheme::TEXT_PRIMARY;
-    visuals.override_text_color = Some(DiscordTheme::TEXT_PRIMARY);
+    visuals.override_text_color    = Some(DiscordTheme::TEXT_PRIMARY);
+
+    visuals.window_stroke.color  = DiscordTheme::BORDER;
+    visuals.window_stroke.width  = 1.0;
+    visuals.window_corner_radius = r8;
 
     ctx.set_visuals(visuals);
 
     let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing  = egui::vec2(8.0, 4.0);
-    style.spacing.window_margin = Margin::same(0);
+    style.spacing.item_spacing   = egui::vec2(8.0, 4.0);
+    style.spacing.window_margin  = Margin::same(0);
     style.spacing.button_padding = egui::vec2(12.0, 6.0);
     ctx.set_style(style);
 }
