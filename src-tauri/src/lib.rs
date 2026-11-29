@@ -11,7 +11,18 @@ use tauri::Manager;
 // embed entire frontend at compile time
 static INDEX_HTML: &[u8] = include_bytes!("../../ui/index.html");
 
+/// Write the embedded HTML to a temp dir so Tauri's frontendDist can find it.
+/// Returns the path to the temp dir.
+fn extract_ui() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join("kordite-ui");
+    std::fs::create_dir_all(&dir).ok();
+    std::fs::write(dir.join("index.html"), INDEX_HTML).ok();
+    dir
+}
+
 pub fn run() {
+    let ui_dir = extract_ui();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .manage(state::AppState::default())
@@ -29,22 +40,11 @@ pub fn run() {
             commands::get_me,
             commands::check_saved_token,
         ])
-        // serve embedded HTML via "kordite://" protocol
-        .register_uri_scheme_protocol("kordite", |_ctx, _req| {
-            tauri::http::Response::builder()
-                .status(200)
-                .header("Content-Type", "text/html; charset=utf-8")
-                .header("Access-Control-Allow-Origin", "*")
-                .body(INDEX_HTML.to_vec())
-                .unwrap()
-        })
-        .setup(|app| {
+        .setup(move |app| {
             tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
-                tauri::WebviewUrl::CustomProtocol(
-                    "kordite://localhost".parse().unwrap()
-                ),
+                tauri::WebviewUrl::App("index.html".into()),
             )
             .title("Kordite")
             .inner_size(1020.0, 660.0)
