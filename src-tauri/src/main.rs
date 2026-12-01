@@ -106,7 +106,13 @@ fn main() {
             .with_html(&html)
             .with_devtools(true)
             .with_ipc_handler(move |msg| {
-                handle_ipc(msg.body().to_string(), state2.clone(), rt2.clone(), tx2.clone());
+                let body = msg.body().to_string();
+                // log IPC messages to stderr for debugging
+                if body.starts_with("{\"id\"") {
+                    handle_ipc(body, state2.clone(), rt2.clone(), tx2.clone());
+                } else {
+                    eprintln!("[JS] {body}");
+                }
             })
             .build_gtk(&fixed)
             .expect("webview")
@@ -150,6 +156,18 @@ fn build_html() -> String {
     let ipc_shim = r#"<script>
 window._cb = {};
 window._id = 1;
+
+// redirect console to ipc for debugging
+const _log = console.log, _err = console.error, _warn = console.warn;
+console.log = (...a) => { _log(...a); try { window.ipc.postMessage('LOG: ' + a.join(' ')); } catch(_) {} };
+console.error = (...a) => { _err(...a); try { window.ipc.postMessage('ERR: ' + a.join(' ')); } catch(_) {} };
+window.onerror = (msg, src, line, col, err) => { 
+  document.body.style.background = '#1a0000';
+  document.body.innerHTML = '<pre style="color:red;padding:20px;font-size:14px">JS ERROR: ' + msg + '\n' + src + ':' + line + ':' + col + '\n' + (err && err.stack || '') + '</pre>';
+  try { window.ipc.postMessage('ONERROR: ' + msg + ' @' + src + ':' + line); } catch(_) {} 
+};
+window.onunhandledrejection = (e) => { try { window.ipc.postMessage('REJECT: ' + e.reason); } catch(_) {} };
+
 window.__TAURI__ = {
   core: {
     invoke: (cmd, args) => new Promise((res, rej) => {
@@ -176,6 +194,19 @@ window._korditeResolve = (id, ok, data) => {
   delete window._cb[id];
   ok ? cb.res(data) : cb.rej(data);
 };
+console.log('IPC shim loaded, __TAURI__ ready');
+// test basic JS
+try {
+  const x = {a: {b: 1}};
+  const y = x?.a?.b;
+  console.log('optional chaining ok: ' + y);
+  const z = null ?? 'default';
+  console.log('nullish ok: ' + z);
+  async function t() { return 42; }
+  t().then(v => console.log('async ok: ' + v));
+} catch(e) {
+  window.ipc.postMessage('SHIMTEST ERR: ' + e);
+}
 </script>"#;
 
     let mut html = INDEX_HTML.to_string();

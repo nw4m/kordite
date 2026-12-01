@@ -490,7 +490,7 @@ messageInput.addEventListener('keydown', async e => {
 // ── Helpers ───────────────────────────────────────────────────
 function avatarUrl(userId, hash, size) {
   if (hash) return `https://cdn.discordapp.com/avatars/${userId}/${hash}.png?size=${size}`;
-  const idx = Number(BigInt(userId || '0') % 6n);
+  const idx = parseInt(userId || '0', 10) % 6;
   return `https://cdn.discordapp.com/embed/avatars/${idx}.png`;
 }
 
@@ -546,14 +546,15 @@ function fmtContent(text) {
   s = s.replace(/`([^`\n]+)`/g, '<code style="background:rgba(255,255,255,.1);padding:1px 4px;border-radius:3px">$1</code>');
   s = s.replace(/&lt;@!?(\d+)&gt;/g,
     '<span style="color:var(--accent);background:rgba(26,114,232,.2);padding:0 2px;border-radius:3px;cursor:default">@user</span>');
-  s = s.replace(/\n/g, '<br>');
   return s;
 }
-  return `<div class="empty-state">
-    <div style="font-size:48px">${prefix === '@' ? '💬' : '#'}</div>
-    <h2>${esc(prefix)}${esc(name)}</h2>
-    <p>${esc(sub)}</p>
-  </div>`;
+
+function emptyState(prefix, name, sub) {
+  return '<div class="empty-state">'
+    + '<div style="font-size:48px">' + (prefix === '@' ? '💬' : '#') + '</div>'
+    + '<h2>' + esc(prefix) + esc(name) + '</h2>'
+    + '<p>' + esc(sub) + '</p>'
+    + '</div>';
 }
 
 function scrollToBottom() {
