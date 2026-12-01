@@ -59,9 +59,6 @@ fn main() {
 
     let html = build_html();
 
-    // debug: print first 200 chars to verify HTML is correct
-    eprintln!("HTML len={} start={:?}", html.len(), &html[..200.min(html.len())]);
-
     let event_loop = EventLoopBuilder::<String>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
@@ -104,10 +101,8 @@ fn main() {
                 size: LogicalSize::new(size.width, size.height).into(),
             })
             .with_html(&html)
-            .with_devtools(true)
             .with_ipc_handler(move |msg| {
                 let body = msg.body().to_string();
-                // log IPC messages to stderr for debugging
                 if body.starts_with("{\"id\"") {
                     handle_ipc(body, state2.clone(), rt2.clone(), tx2.clone());
                 } else {

@@ -10,9 +10,10 @@ name = "kordite"
 path = "src/main.rs"
 
 [dependencies]
-# WebView window - wry serves Html directly in binary, no asset bundling needed
 wry  = { version = "0.58" }
 tao  = { version = "0.38", features = ["rwh_06"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd"))'.dependencies]
 gtk  = "0.19"
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs"] }
