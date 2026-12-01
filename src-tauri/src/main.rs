@@ -259,17 +259,51 @@ async fn dispatch(cmd: String, args: Value, state: State,
 
         "login_email" => {
             let (e, p) = (s(&args, "email")?, s(&args, "password")?);
-            let j = discord_post("https://discord.com/api/v10/auth/login",
-                json!({"login":e,"password":p,"undelete":false,"login_source":null,"gift_code_sku_id":null})).await?;
-            if let Some(tok) = j.get("token").and_then(|v| v.as_str()) { return Ok(json!(tok)); }
-            if j.get("mfa").and_then(|v| v.as_bool()).unwrap_or(false) { return Err("mfa_required".into()); }
+
+            // step 1: get fingerprint (required by Discord to avoid captcha)
+            let fp_resp = discord_post_raw(
+                "https://discord.com/api/v10/experiments",
+                serde_json::Value::Null,
+                false,
+            ).await.unwrap_or_default();
+            let fingerprint = fp_resp.get("fingerprint")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+
+            // step 2: login with fingerprint header
+            let body = json!({
+                "login": e,
+                "password": p,
+                "undelete": false,
+                "login_source": null,
+                "gift_code_sku_id": null
+            });
+
+            let j = discord_post_with_fp(
+                "https://discord.com/api/v10/auth/login",
+                body,
+                &fingerprint,
+            ).await?;
+
+            if let Some(tok) = j.get("token").and_then(|v| v.as_str()) {
+                return Ok(json!(tok));
+            }
+            if j.get("mfa").and_then(|v| v.as_bool()).unwrap_or(false) {
+                return Err("mfa_required".into());
+            }
+            if j.get("captcha_key").is_some() {
+                return Err("captcha_required: please use token login instead".into());
+            }
             Err(j.get("message").and_then(|v| v.as_str()).unwrap_or("Login failed").to_string())
         }
 
         "login_email_raw" => {
             let (e, p) = (s(&args, "email")?, s(&args, "password")?);
-            discord_post("https://discord.com/api/v10/auth/login",
-                json!({"login":e,"password":p,"undelete":false,"login_source":null,"gift_code_sku_id":null})).await
+            let fp_resp = discord_post_raw("https://discord.com/api/v10/experiments", serde_json::Value::Null, false).await.unwrap_or_default();
+            let fingerprint = fp_resp.get("fingerprint").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let body = json!({"login": e, "password": p, "undelete": false, "login_source": null, "gift_code_sku_id": null});
+            discord_post_with_fp("https://discord.com/api/v10/auth/login", body, &fingerprint).await
         }
 
         "login_mfa" => {
@@ -434,12 +468,38 @@ where
 }
 
 async fn discord_post(url: &str, body: Value) -> Result<Value, String> {
-    reqwest::Client::builder()
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 discord/1.0.9013 Chrome/108.0.5359.215 Electron/22.3.26 Safari/537.36")
-        .build().map_err(|e| e.to_string())?
-        .post(url).header("Content-Type", "application/json").json(&body)
-        .send().await.map_err(|e| e.to_string())?
+    discord_post_with_fp(url, body, "").await
+}
+
+async fn discord_post_raw(url: &str, body: Value, with_body: bool) -> Result<Value, String> {
+    let client = reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9013 Chrome/108.0.5359.215 Electron/22.3.26 Safari/537.36")
+        .build().map_err(|e| e.to_string())?;
+    let req = client.get(url)
+        .header("Content-Type", "application/json");
+    req.send().await.map_err(|e| e.to_string())?
         .json().await.map_err(|e| e.to_string())
+}
+
+async fn discord_post_with_fp(url: &str, body: Value, fingerprint: &str) -> Result<Value, String> {
+    let client = reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9013 Chrome/108.0.5359.215 Electron/22.3.26 Safari/537.36")
+        .build().map_err(|e| e.to_string())?;
+
+    let mut req = client.post(url)
+        .header("Content-Type", "application/json")
+        .header("X-Super-Properties", "eyJvcyI6IldpbmRvd3MiLCJicm93c2VyIjoiRGlzY29yZCBDbGllbnQiLCJyZWxlYXNlX2NoYW5uZWwiOiJzdGFibGUiLCJjbGllbnRfdmVyc2lvbiI6IjEuMC45MDEzIiwib3NfdmVyc2lvbiI6IjEwLjAuMjI2MjEiLCJvc19hcmNoIjoieDY0In0=")
+        .json(&body);
+
+    if !fingerprint.is_empty() {
+        req = req.header("X-Fingerprint", fingerprint);
+    }
+
+    let resp = req.send().await.map_err(|e| e.to_string())?;
+    if resp.status() == reqwest::StatusCode::NO_CONTENT {
+        return Ok(Value::Null);
+    }
+    resp.json().await.map_err(|e| e.to_string())
 }
 
 // ── gateway ───────────────────────────────────────────────────────────────────
