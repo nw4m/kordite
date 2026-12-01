@@ -121,8 +121,19 @@
       </div>
     </div>
     <div class="input-area">
-      <input type="text" id="message-input" class="message-input"
-             placeholder="Select a channel first…" disabled>
+      <div class="input-row">
+        <button class="input-icon-btn" id="upload-btn" title="Upload file">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M19.35 10.04A7.49 7.49 0 0012 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 000 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg>
+        </button>
+        <input type="file" id="file-input" style="display:none" accept="image/*,video/*,audio/*,.pdf,.txt,.zip,.doc,.docx">
+        <div id="autocomplete" class="autocomplete hidden"></div>
+        <input type="text" id="message-input" class="message-input"
+               placeholder="Select a channel first…" disabled autocomplete="off">
+        <button class="input-icon-btn" id="emoji-btn" title="Emoji">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M11.99 2C6.47 2 2 6.47 2 12s4.47 10 9.99 10S22 17.53 22 12 17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm3.5-9c.83 0 1.5-.67 1.5-1.5S16.33 8 15.5 8 14 8.67 14 9.5s.67 1.5 1.5 1.5zm-7 0c.83 0 1.5-.67 1.5-1.5S9.33 8 8.5 8 7 8.67 7 9.5 7.67 11 8.5 11zm3.5 6.5c2.33 0 4.31-1.46 5.11-3.5H6.89c.8 2.04 2.78 3.5 5.11 3.5z"/></svg>
+        </button>
+        <div id="emoji-picker" class="emoji-picker hidden"></div>
+      </div>
     </div>
   </div>
 

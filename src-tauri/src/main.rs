@@ -314,12 +314,87 @@ async fn dispatch(cmd: String, args: Value, state: State,
             api_call(token(), |a| async move { a.send_message(&ch, &content).await }).await
         }
 
+        // send message with file attachment
+        // args: { channelId, content, filename, fileBase64, mimeType }
+        "send_file" => {
+            let ch       = s(&args, "channelId")?;
+            let content  = args["content"].as_str().unwrap_or("").to_string();
+            let filename = s(&args, "filename")?;
+            let b64      = s(&args, "fileBase64")?;
+            let mime     = args["mimeType"].as_str().unwrap_or("application/octet-stream").to_string();
+            let bytes    = base64_decode(&b64)?;
+            api_call(token(), |a| async move {
+                a.send_message_with_file(&ch, &content, &filename, bytes, &mime).await
+            }).await
+        }
+
+        // get guild members for @ autocomplete
+        "get_members" => {
+            let guild_id = s(&args, "guildId")?;
+            let query    = args["query"].as_str().unwrap_or("").to_string();
+            let limit    = args["limit"].as_u64().unwrap_or(10) as u8;
+            api_call(token(), |a| async move { a.get_members(&guild_id, &query, limit).await }).await
+        }
+
+        // get guild emojis
+        "get_emojis" => {
+            let guild_id = s(&args, "guildId")?;
+            api_call(token(), |a| async move { a.get_emojis(&guild_id).await }).await
+        }
+
+        // add reaction
+        "add_reaction" => {
+            let ch  = s(&args, "channelId")?;
+            let mid = s(&args, "messageId")?;
+            let em  = s(&args, "emoji")?;
+            api_call(token(), |a| async move {
+                a.add_reaction(&ch, &mid, &em).await?;
+                Ok(serde_json::Value::Null)
+            }).await
+        }
+
+        // remove reaction
+        "remove_reaction" => {
+            let ch  = s(&args, "channelId")?;
+            let mid = s(&args, "messageId")?;
+            let em  = s(&args, "emoji")?;
+            api_call(token(), |a| async move {
+                a.remove_reaction(&ch, &mid, &em).await?;
+                Ok(serde_json::Value::Null)
+            }).await
+        }
+
         other => Err(format!("unknown: {other}")),
     }
 }
 
 fn s(args: &Value, key: &str) -> Result<String, String> {
     args[key].as_str().ok_or_else(|| format!("missing {key}")).map(|s| s.to_string())
+}
+
+fn base64_decode(s: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    // strip data URL prefix if present (data:image/png;base64,...)
+    let s = if let Some(pos) = s.find(',') { &s[pos+1..] } else { s };
+    // simple base64 decode without external crate
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut lookup = [0u8; 256];
+    for (i, &c) in alphabet.iter().enumerate() { lookup[c as usize] = i as u8; }
+    let s = s.replace(['\n', '\r', ' '], "");
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i + 3 < bytes.len() {
+        let b0 = lookup[bytes[i] as usize];
+        let b1 = lookup[bytes[i+1] as usize];
+        let b2 = if bytes[i+2] == b'=' { 0 } else { lookup[bytes[i+2] as usize] };
+        let b3 = if bytes[i+3] == b'=' { 0 } else { lookup[bytes[i+3] as usize] };
+        out.push((b0 << 2) | (b1 >> 4));
+        if bytes[i+2] != b'=' { out.push((b1 << 4) | (b2 >> 2)); }
+        if bytes[i+3] != b'=' { out.push((b2 << 6) | b3); }
+        i += 4;
+    }
+    Ok(out)
 }
 
 async fn api_call<F, Fut, T>(token: String, f: F) -> Result<Value, String>
