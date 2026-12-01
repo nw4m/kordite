@@ -260,37 +260,24 @@ async fn dispatch(cmd: String, args: Value, state: State,
         "login_email" => {
             let (e, p) = (s(&args, "email")?, s(&args, "password")?);
 
-            // step 1: get fingerprint (required by Discord to avoid captcha)
-            let fp_resp = discord_post_raw(
-                "https://discord.com/api/v10/experiments",
-                serde_json::Value::Null,
-                false,
-            ).await.unwrap_or_default();
+            // get fingerprint first
+            let fp_resp = discord_post_raw("https://discord.com/api/v10/experiments").await.unwrap_or_default();
             let fingerprint = fp_resp.get("fingerprint")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
+                .and_then(|v| v.as_str()).unwrap_or("").to_string();
 
-            // step 2: login with fingerprint header
             let body = json!({
-                "login": e,
-                "password": p,
-                "undelete": false,
-                "login_source": null,
-                "gift_code_sku_id": null
+                "login": e, "password": p,
+                "undelete": false, "login_source": null, "gift_code_sku_id": null
             });
-
-            let j = discord_post_with_fp(
-                "https://discord.com/api/v10/auth/login",
-                body,
-                &fingerprint,
-            ).await?;
+            let j = discord_post_with_fp("https://discord.com/api/v10/auth/login", body, &fingerprint).await?;
 
             if let Some(tok) = j.get("token").and_then(|v| v.as_str()) {
                 return Ok(json!(tok));
             }
             if j.get("mfa").and_then(|v| v.as_bool()).unwrap_or(false) {
-                return Err("mfa_required".into());
+                // return ticket so JS can use it directly without a second call
+                let ticket = j.get("ticket").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                return Err(format!("mfa_required:{}", ticket));
             }
             if j.get("captcha_key").is_some() {
                 return Err("captcha_required: please use token login instead".into());
@@ -299,10 +286,11 @@ async fn dispatch(cmd: String, args: Value, state: State,
         }
 
         "login_email_raw" => {
+            // kept for compatibility but login_email now returns ticket in error
             let (e, p) = (s(&args, "email")?, s(&args, "password")?);
-            let fp_resp = discord_post_raw("https://discord.com/api/v10/experiments", serde_json::Value::Null, false).await.unwrap_or_default();
+            let fp_resp = discord_post_raw("https://discord.com/api/v10/experiments").await.unwrap_or_default();
             let fingerprint = fp_resp.get("fingerprint").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let body = json!({"login": e, "password": p, "undelete": false, "login_source": null, "gift_code_sku_id": null});
+            let body = json!({"login":e,"password":p,"undelete":false,"login_source":null,"gift_code_sku_id":null});
             discord_post_with_fp("https://discord.com/api/v10/auth/login", body, &fingerprint).await
         }
 
@@ -471,13 +459,12 @@ async fn discord_post(url: &str, body: Value) -> Result<Value, String> {
     discord_post_with_fp(url, body, "").await
 }
 
-async fn discord_post_raw(url: &str, body: Value, with_body: bool) -> Result<Value, String> {
-    let client = reqwest::Client::builder()
+async fn discord_post_raw(url: &str) -> Result<Value, String> {
+    reqwest::Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9013 Chrome/108.0.5359.215 Electron/22.3.26 Safari/537.36")
-        .build().map_err(|e| e.to_string())?;
-    let req = client.get(url)
-        .header("Content-Type", "application/json");
-    req.send().await.map_err(|e| e.to_string())?
+        .build().map_err(|e| e.to_string())?
+        .get(url)
+        .send().await.map_err(|e| e.to_string())?
         .json().await.map_err(|e| e.to_string())
 }
 

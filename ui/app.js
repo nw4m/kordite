@@ -77,10 +77,25 @@ async function doEmailLogin() {
     showApp(); loadInitialData();
   } catch(err) {
     const msg = String(err);
-    if (msg === 'mfa_required') {
-      try { const r = await invoke('login_email_raw', { email, password: pass }); mfaTicket = r.ticket || ''; } catch(_) {}
-      paneEmail.classList.add('hidden'); paneMfa.classList.remove('hidden'); mfaInput.focus();
-    } else { emailError.textContent = msg; emailError.classList.remove('hidden'); }
+    if (msg.startsWith('mfa_required:')) {
+      // ticket is embedded in the error: "mfa_required:<ticket>"
+      mfaTicket = msg.slice('mfa_required:'.length);
+      paneEmail.classList.add('hidden');
+      paneMfa.classList.remove('hidden');
+      mfaInput.focus();
+    } else if (msg === 'mfa_required') {
+      // fallback: try to get ticket via raw call
+      try {
+        const r = await invoke('login_email_raw', { email, password: pass });
+        mfaTicket = r.ticket || '';
+      } catch(_) {}
+      paneEmail.classList.add('hidden');
+      paneMfa.classList.remove('hidden');
+      mfaInput.focus();
+    } else {
+      emailError.textContent = msg;
+      emailError.classList.remove('hidden');
+    }
     setBusy(loginEmailBtn, false, 'Log In');
   }
 }
