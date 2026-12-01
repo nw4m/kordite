@@ -80,21 +80,26 @@ fn main() {
     let rt2 = rt.clone();
     let tx2 = tx.clone();
 
-    // On Linux wry needs a gtk::Fixed container
+    // On Linux wry needs a gtk::Fixed container with explicit bounds
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let webview = {
         use gtk::prelude::*;
         use tao::platform::unix::WindowExtUnix;
-        use wry::WebViewBuilderExtUnix;
-
-        gtk::init().expect("gtk init");
+        use wry::{Rect, WebViewBuilderExtUnix};
+        use wry::dpi::{LogicalPosition, LogicalSize};
 
         let fixed = gtk::Fixed::new();
         let vbox = window.default_vbox().expect("vbox");
         vbox.pack_start(&fixed, true, true, 0);
         fixed.show_all();
 
+        let size = window.inner_size().to_logical::<u32>(window.scale_factor());
+
         WebViewBuilder::new()
+            .with_bounds(Rect {
+                position: LogicalPosition::new(0, 0).into(),
+                size: LogicalSize::new(size.width, size.height).into(),
+            })
             .with_html(html)
             .with_ipc_handler(move |msg| {
                 handle_ipc(msg.body().to_string(), state2.clone(), rt2.clone(), tx2.clone());
@@ -117,6 +122,17 @@ fn main() {
         match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 *cf = ControlFlow::Exit;
+            }
+            Event::WindowEvent { event: WindowEvent::Resized(size), .. } => {
+                #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+                {
+                    use wry::{Rect, dpi::{LogicalPosition, LogicalSize}};
+                    let logical = size.to_logical::<u32>(window.scale_factor());
+                    webview.set_bounds(Rect {
+                        position: LogicalPosition::new(0, 0).into(),
+                        size: LogicalSize::new(logical.width, logical.height).into(),
+                    }).ok();
+                }
             }
             Event::UserEvent(js) => {
                 webview.evaluate_script(&js).ok();
