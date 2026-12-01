@@ -1,19 +1,9 @@
-// Kordite - Tauri v2 frontend
-// Tauri v2: window.__TAURI__.core.invoke / window.__TAURI__.event.listen
+// Kordite - wry IPC frontend
+// IPC via window.ipc.postMessage + window._korditeResolve
 
-async function getTauri() {
-  // wait for Tauri to inject its globals
-  for (let i = 0; i < 50; i++) {
-    if (window.__TAURI__?.core?.invoke) return window.__TAURI__;
-    await new Promise(r => setTimeout(r, 100));
-  }
-  throw new Error('Tauri not available');
-}
-
-let _invoke, _listen, _emit;
-
+// invoke is set up by the Rust IPC shim injected before this script
 async function invoke(cmd, args) {
-  return _invoke(cmd, args || {});
+  return window.__TAURI__.core.invoke(cmd, args || {});
 }
 
 // ── State ─────────────────────────────────────────────────────
@@ -73,14 +63,9 @@ const messageInput  = $('message-input');
 
 // ── Boot ──────────────────────────────────────────────────────
 async function boot() {
-  const tauri = await getTauri();
-  _invoke = tauri.core.invoke;
-  _listen = tauri.event.listen;
-  _emit   = tauri.event.emit;
-
-  // gateway events
-  await _listen('message_create', e => onNewMessage(e.payload));
-  await _listen('message_delete', e => onDeleteMessage(e.payload));
+  // register gateway events via our wry shim
+  window.__TAURI__.event.listen('message_create', e => onNewMessage(e.payload));
+  window.__TAURI__.event.listen('message_delete', e => onDeleteMessage(e.payload));
 
   // check saved token
   try {
@@ -153,7 +138,7 @@ async function doEmailLogin() {
       // show MFA pane
       try {
         // re-call to get ticket
-        const res = await _invoke('login_email_raw', { email, password: pass });
+        const res = await invoke('login_email_raw', { email, password: pass });
         mfaTicket = res.ticket || '';
       } catch(_) {}
       paneEmail.classList.add('hidden');
@@ -577,5 +562,5 @@ function scrollToBottom() {
 
 // ── Start ─────────────────────────────────────────────────────
 boot().catch(err => {
-  document.body.innerHTML = `<div style="color:red;padding:20px">Boot error: ${err}</div>`;
+  document.body.innerHTML = '<div style="color:red;padding:20px;font-size:16px">Boot error: ' + err + '</div>';
 });

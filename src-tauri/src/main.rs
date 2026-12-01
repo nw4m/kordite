@@ -59,6 +59,9 @@ fn main() {
 
     let html = build_html();
 
+    // debug: print first 200 chars to verify HTML is correct
+    eprintln!("HTML len={} start={:?}", html.len(), &html[..200.min(html.len())]);
+
     let event_loop = EventLoopBuilder::<String>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
@@ -100,7 +103,8 @@ fn main() {
                 position: LogicalPosition::new(0, 0).into(),
                 size: LogicalSize::new(size.width, size.height).into(),
             })
-            .with_html(html)
+            .with_html(&html)
+            .with_devtools(true)
             .with_ipc_handler(move |msg| {
                 handle_ipc(msg.body().to_string(), state2.clone(), rt2.clone(), tx2.clone());
             })
@@ -142,7 +146,6 @@ fn main() {
     });
 }
 
-// ── build HTML ────────────────────────────────────────────────────────────────
 fn build_html() -> String {
     let ipc_shim = r#"<script>
 window._cb = {};
