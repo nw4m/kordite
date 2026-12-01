@@ -10,26 +10,26 @@ name = "kordite"
 path = "src/main.rs"
 
 [dependencies]
-wry  = { version = "0.58" }
-tao  = { version = "0.38", features = ["rwh_06"] }
+wry   = { version = "0.58" }
+tao   = { version = "0.38", features = ["rwh_06"] }
 
-[target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd"))'.dependencies]
-gtk  = "0.19"
-
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "multipart"] }
+tokio            = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs"] }
+reqwest          = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "multipart"] }
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-log = "0.4"
-env_logger = "0.11"
-anyhow = "1"
-futures-util = "0.3"
-flate2 = "1"
+serde            = { version = "1", features = ["derive"] }
+serde_json       = "1"
+log              = "0.4"
+env_logger       = "0.11"
+anyhow           = "1"
+futures-util     = "0.3"
+flate2           = "1"
+keyring          = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
+open             = "5"
+urlencoding      = "2"
 
-keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
-open = "5"
-urlencoding = "2"
+# gtk only on Linux (required by wry for GTK WebView)
+[target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd"))'.dependencies]
+gtk = "0.19"
 
 [profile.release]
 opt-level = "z"
