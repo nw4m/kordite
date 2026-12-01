@@ -218,6 +218,7 @@ async function openChannel(channelId, name, isDM) {
   S.currentChannelId = channelId;
   chatPrefix.textContent = isDM ? '@' : '#';
   chatName.textContent = name;
+  messageInput.dataset.placeholder = `Message ${isDM?'@':'#'}${name}`;
   messageInput.placeholder = `Message ${isDM?'@':'#'}${name}`;
   messageInput.disabled = false;
   renderChannels();
@@ -226,7 +227,23 @@ async function openChannel(channelId, name, isDM) {
   try {
     const msgs = await invoke('get_messages', { channelId });
     S.messages[channelId] = msgs; renderMessages(channelId);
-  } catch(e) { messagesEl.innerHTML = `<div class="msg-loading">Failed: ${e}</div>`; }
+  } catch(e) {
+    const err = String(e).toLowerCase();
+    const noAccess = err.includes('no permission') || err.includes('missing access')
+                  || err.includes('403') || err.includes('forbidden');
+    if (noAccess) {
+      messageInput.disabled = true;
+      messageInput.placeholder = 'You don\'t have permission to view this channel';
+      messagesEl.innerHTML = `<div class="no-permission">
+        <svg width="48" height="48" viewBox="0 0 24 24" fill="currentColor" style="opacity:.3">
+          <path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/>
+        </svg>
+        <p>You don't have permission to view this channel</p>
+      </div>`;
+    } else {
+      messagesEl.innerHTML = `<div class="msg-loading">Failed to load: ${esc(String(e))}</div>`;
+    }
+  }
 }
 
 // ── Render messages ───────────────────────────────────────────

@@ -182,6 +182,20 @@ html, body {
   font-size: 13px;
 }
 
+/* ── No permission state ─────────────────────────────────────── */
+.no-permission {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  color: var(--text-dark);
+  font-size: 15px;
+  padding: 40px;
+}
+.no-permission p { text-align: center; max-width: 280px; line-height: 1.5; }
+
 /* ── Main layout ────────────────────────────────────────────── */
 .app {
   display: flex;

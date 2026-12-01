@@ -1,51 +1,121 @@
 # Kordite
 
-lightweight discord client built for old hardware. runs on windows 7, 2gb ram, 32bit.
+A lightweight, native Discord client built with Rust + WebView. Designed for older hardware with low RAM and no Electron overhead.
 
-no electron. no chromium. just rust.
+> ⚠️ Unofficial. Not endorsed by Discord. Using user accounts with third-party clients may violate Discord's ToS.
 
-## building
+---
 
-```bash
-cargo build --release
+## Features
+
+### Core
+- 🔐 **Email + Password login** with MFA/2FA support
+- 🔑 **Token login** as an alternative
+- 💾 **Session persistence** — stays logged in across restarts (OS keychain)
+- 🌐 **Gateway connection** — real-time messages via Discord WebSocket
+- 📡 **Servers & Channels** — full guild list with categories
+
+### Messaging
+- 💬 **Send & receive messages** in real-time
+- ↩️ **Reply** to messages (with reference shown)
+- ✏️ **Edit** your own messages
+- 🗑️ **Delete** your own messages
+- 📎 **File & media upload** — images, videos, documents (up to 25MB)
+- 🔒 **No permission** channels show a lock icon instead of crashing
+
+### Rich Content
+- 🖼️ **Inline images** — attachments displayed directly in chat
+- 📦 **Bot embeds** — full embed rendering (title, description, fields, images, footer, color bar)
+- 🔘 **Components v1 & v2** — buttons, selects, text display, media gallery, containers, separators
+- 🎭 **Stickers** — displayed inline
+- 💬 **Replies** — referenced message shown above
+
+### Reactions & Emoji
+- 😀 **Add/remove reactions** — click existing reactions to toggle
+- ⚡ **Quick reaction bar** — hover over a message for fast emoji access
+- 🎨 **Emoji picker** — standard emoji + server custom emoji
+- 🔡 **Emoji autocomplete** — type `:` to search by name
+- 🖥️ **Server emoji** support — animated and static
+
+### Autocomplete
+- **@mentions** — type `@` to search and select server members
+- **#channels** — type `#` to link channels
+- **:emoji:** — type `:name` to find emoji
+
+### Direct Messages
+- 📩 **DM list** with avatars
+- 👥 **Group DMs** supported
+
+### UI
+- 🎨 **Discord-inspired dark theme** (Serein Standard Dark palette)
+- 🖱️ **Right-click context menu** — Reply / Add Reaction / Edit / Delete
+- 🔼 **Hover action bar** — quick access to react, reply, edit
+- 🌍 **Arabic/RTL text** rendering
+- 🏷️ **Grouped messages** — consecutive messages from same author are grouped
+- 📐 **Resizable window** — min 680×440
+
+---
+
+## Downloads
+
+Pre-built binaries are on the [Releases](https://github.com/nw4m/kordite/releases) page.
+
+| Platform | File |
+|----------|------|
+| Linux x64 | `kordite,linux,x64` |
+| Windows x64 | `kordite,windows,x64.exe` *(when available)* |
+
+### Linux
+
+```sh
+chmod +x kordite,linux,x64
+./kordite,linux,x64
 ```
 
-for windows 32bit specifically:
-```bash
-rustup target add i686-pc-windows-msvc
-cargo build --release --target i686-pc-windows-msvc
+**Requirements:** `libwebkit2gtk-4.1` (usually pre-installed on modern distros)
+
+```sh
+# Ubuntu/Debian
+sudo apt install libwebkit2gtk-4.1-0
+
+# Arch/CachyOS
+sudo pacman -S webkit2gtk-4.1
 ```
 
-## plugins
+### Windows
 
-drop `.js` files in a `plugins/` folder next to the binary.  
-see `plugins/example.js` for the API.
+Download and run the `.exe` directly. No installer needed.
 
-vencord plugins that only use message hooks will work with minor adjustments.  
-browser DOM plugins won't work, this isn't a browser.
+---
 
-## what works
+## Building from source
 
-- [x] login with token
-- [x] view servers and channels  
-- [x] read messages
-- [x] send messages
-- [x] real-time events via gateway
-- [x] plugin system (message hooks)
-- [x] image attachments (png, jpg, gif, webp)
-- [ ] voice (not possible without discord's private protocol)
-- [ ] plugin manager UI (coming later)
+**Requirements:** Rust stable, `libwebkit2gtk-4.1-dev` (Linux)
 
-## login
+```sh
+git clone https://github.com/nw4m/kordite
+cd kordite
+cargo build --release -p kordite
+./target/release/kordite
+```
 
-use your discord token directly. to get it:  
-open discord web → F12 → Network tab → any request → Authorization header.
+---
 
-## platforms
+## Architecture
 
-| platform | status |
-|---|---|
-| windows 7+ 32bit | ✅ |
-| windows 10/11 64bit | ✅ |
-| linux x86/x64 | ✅ |
-| macos | ✅ |
+- **Backend**: Rust — API calls, WebSocket gateway, session storage, file uploads
+- **Frontend**: HTML/CSS/JS — served via embedded WebView (wry + tao)
+- **IPC**: Custom `window.ipc.postMessage` bridge between JS and Rust
+- **No Electron** — uses the system's native WebKit2GTK on Linux, WebView2 on Windows
+
+---
+
+## Plugin support
+
+Place `.js` plugin files in `~/.config/kordite/plugins/`. Plugins use a Vencord-compatible metadata format.
+
+---
+
+## License
+
+MIT
