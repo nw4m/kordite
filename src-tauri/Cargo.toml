@@ -1,20 +1,19 @@
 [package]
 name = "kordite"
-version = "0.14.0"
+version = "0.15.0"
 edition = "2021"
 authors = ["kordite contributors"]
 description = "lightweight discord client for potato computers"
 
-[lib]
-name = "kordite_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
-
-[build-dependencies]
-tauri-build = { version = "2", features = [] }
+[[bin]]
+name = "kordite"
+path = "src/main.rs"
 
 [dependencies]
-tauri = { version = "2", features = [] }
-tauri-plugin-shell = "2"
+# WebView window - wry serves Html directly in binary, no asset bundling needed
+wry  = { version = "0.58" }
+tao  = { version = "0.38", features = ["rwh_06"] }
+gtk  = "0.19"
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
@@ -34,5 +33,4 @@ open = "5"
 opt-level = "z"
 lto = true
 codegen-units = 1
-panic = "abort"
 strip = true
