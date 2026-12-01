@@ -1,85 +1,41 @@
 # Kordite
 
-A lightweight, native Discord client built with Rust + WebView. Designed for older hardware with low RAM and no Electron overhead.
+A lightweight, native Discord client built with Rust. No Electron. Designed for older and low-end hardware.
 
-> ⚠️ Unofficial. Not endorsed by Discord. Using user accounts with third-party clients may violate Discord's ToS.
+> **Unofficial.** Not endorsed by Discord. Using user accounts with third-party clients may violate Discord's Terms of Service.
 
 ---
 
-## Features
-
-### Core
-- 🔐 **Email + Password login** with MFA/2FA support
-- 🔑 **Token login** as an alternative
-- 💾 **Session persistence** — stays logged in across restarts (OS keychain)
-- 🌐 **Gateway connection** — real-time messages via Discord WebSocket
-- 📡 **Servers & Channels** — full guild list with categories
-
-### Messaging
-- 💬 **Send & receive messages** in real-time
-- ↩️ **Reply** to messages (with reference shown)
-- ✏️ **Edit** your own messages
-- 🗑️ **Delete** your own messages
-- 📎 **File & media upload** — images, videos, documents (up to 25MB)
-- 🔒 **No permission** channels show a lock icon instead of crashing
-
-### Rich Content
-- 🖼️ **Inline images** — attachments displayed directly in chat
-- 📦 **Bot embeds** — full embed rendering (title, description, fields, images, footer, color bar)
-- 🔘 **Components v1 & v2** — buttons, selects, text display, media gallery, containers, separators
-- 🎭 **Stickers** — displayed inline
-- 💬 **Replies** — referenced message shown above
-
-### Reactions & Emoji
-- 😀 **Add/remove reactions** — click existing reactions to toggle
-- ⚡ **Quick reaction bar** — hover over a message for fast emoji access
-- 🎨 **Emoji picker** — standard emoji + server custom emoji
-- 🔡 **Emoji autocomplete** — type `:` to search by name
-- 🖥️ **Server emoji** support — animated and static
-
-### Autocomplete
-- **@mentions** — type `@` to search and select server members
-- **#channels** — type `#` to link channels
-- **:emoji:** — type `:name` to find emoji
-
-### Direct Messages
-- 📩 **DM list** with avatars
-- 👥 **Group DMs** supported
-
-### UI
-- 🎨 **Discord-inspired dark theme** (Serein Standard Dark palette)
-- 🖱️ **Right-click context menu** — Reply / Add Reaction / Edit / Delete
-- 🔼 **Hover action bar** — quick access to react, reply, edit
-- 🌍 **Arabic/RTL text** rendering
-- 🏷️ **Grouped messages** — consecutive messages from same author are grouped
-- 📐 **Resizable window** — min 680×440
+![Kordite UI](pic/w.png)
 
 ---
 
 ## Downloads
 
-Pre-built binaries are on the [Releases](https://github.com/nw4m/kordite/releases) page.
+Pre-built binaries are on the [Releases](https://github.com/nw4m/kordite/releases/latest) page.
 
 | Platform | File |
 |----------|------|
 | Linux x64 | `kordite,linux,x64` |
-| Windows x64 | `kordite,windows,x64.exe` *(when available)* |
+| Linux x86 | `kordite,linux,x86` |
+| Windows x64 | `kordite,windows,x64.exe` |
+| Windows x86 | `kordite,windows,x86.exe` |
 
 ### Linux
 
 ```sh
-chmod +x kordite,linux,x64
-./kordite,linux,x64
+chmod +x "kordite,linux,x64"
+"./kordite,linux,x64"
 ```
 
-**Requirements:** `libwebkit2gtk-4.1` (usually pre-installed on modern distros)
+Requires `libwebkit2gtk-4.1`:
 
 ```sh
-# Ubuntu/Debian
-sudo apt install libwebkit2gtk-4.1-0
-
-# Arch/CachyOS
+# Arch / CachyOS / Manjaro
 sudo pacman -S webkit2gtk-4.1
+
+# Ubuntu / Debian
+sudo apt install libwebkit2gtk-4.1-0
 ```
 
 ### Windows
@@ -88,9 +44,25 @@ Download and run the `.exe` directly. No installer needed.
 
 ---
 
-## Building from source
+## Features
 
-**Requirements:** Rust stable, `libwebkit2gtk-4.1-dev` (Linux)
+- Login with email/password or token, MFA supported
+- Session saved in OS keychain — stay logged in
+- Real-time messages via Discord gateway
+- Send, reply, edit, delete messages
+- File and image upload (up to 25MB)
+- Bot embeds, Components v1 and v2, stickers
+- Add and remove reactions, emoji picker with server emojis
+- @ mention and # channel autocomplete
+- Right-click context menu on messages
+- Channels you can't access show a lock instead of an error
+- Arabic and RTL text support
+
+---
+
+## Building
+
+Requires Rust stable and `libwebkit2gtk-4.1-dev` on Linux.
 
 ```sh
 git clone https://github.com/nw4m/kordite
@@ -101,21 +73,6 @@ cargo build --release -p kordite
 
 ---
 
-## Architecture
-
-- **Backend**: Rust — API calls, WebSocket gateway, session storage, file uploads
-- **Frontend**: HTML/CSS/JS — served via embedded WebView (wry + tao)
-- **IPC**: Custom `window.ipc.postMessage` bridge between JS and Rust
-- **No Electron** — uses the system's native WebKit2GTK on Linux, WebView2 on Windows
-
----
-
-## Plugin support
-
-Place `.js` plugin files in `~/.config/kordite/plugins/`. Plugins use a Vencord-compatible metadata format.
-
----
-
 ## License
 
-MIT
+[MIT](LICENSE)

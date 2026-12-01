@@ -18,14 +18,22 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             artifact: kordite,windows,x64.exe
+            ext: .exe
+
+          - os: windows-latest
+            target: i686-pc-windows-msvc
+            artifact: kordite,windows,x86.exe
+            ext: .exe
 
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             artifact: kordite,linux,x64
+            ext: ""
 
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            artifact: kordite,macos,x64
+          - os: ubuntu-latest
+            target: i686-unknown-linux-gnu
+            artifact: kordite,linux,x86
+            ext: ""
 
     steps:
       - uses: actions/checkout@v4
@@ -35,21 +43,38 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: install linux deps
-        if: runner.os == 'Linux'
+      - name: install linux x64 deps
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libdbus-1-dev libssl-dev pkg-config
 
+      - name: install linux x86 deps
+        if: matrix.target == 'i686-unknown-linux-gnu'
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y gcc-multilib g++-multilib libwebkit2gtk-4.1-dev:i386 libappindicator3-dev:i386 librsvg2-dev:i386 patchelf libdbus-1-dev libdbus-1-dev:i386 libssl-dev:i386 pkg-config
+          echo "PKG_CONFIG_ALLOW_CROSS=1" >> $GITHUB_ENV
+          echo "PKG_CONFIG_PATH=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig" >> $GITHUB_ENV
+          echo "PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig" >> $GITHUB_ENV
+
+      - name: install windows deps
+        if: runner.os == 'Windows'
+        run: |
+          nuget install Microsoft.Web.WebView2 -Version 1.0.2277.86 -OutputDirectory ${{ runner.temp }}\webview2
+          echo "WEBVIEW2_DIR=${{ runner.temp }}\webview2\Microsoft.Web.WebView2.1.0.2277.86" >> $Env:GITHUB_ENV
+        shell: pwsh
+
       - name: build
         run: cargo build --release --target ${{ matrix.target }} -p kordite
 
-      - name: collect artifact (windows)
+      - name: collect (windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: Copy-Item "target/${{ matrix.target }}/release/kordite.exe" "${{ matrix.artifact }}"
 
-      - name: collect artifact (unix)
+      - name: collect (unix)
         if: runner.os != 'Windows'
         run: cp "target/${{ matrix.target }}/release/kordite" "${{ matrix.artifact }}"
 
