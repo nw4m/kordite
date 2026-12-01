@@ -46,7 +46,8 @@ Download and run the `.exe` directly. No installer needed.
 
 ## Features
 
-- Login with email/password or token, MFA supported
+- **QR code login** — scan with Discord mobile, no password needed
+- **Token login** as a fallback
 - Session saved in OS keychain — stay logged in
 - Real-time messages via Discord gateway
 - Send, reply, edit, delete messages
