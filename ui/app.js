@@ -423,7 +423,232 @@ function renderReaction(r, msgId) {
   </button>`;
 }
 
-// ── Gateway events ────────────────────────────────────────────
+// ── Context menu + edit/delete/reply/react ────────────────────
+const ctxMenu     = $('ctx-menu');
+const ctxReply    = $('ctx-reply');
+const ctxReact    = $('ctx-react');
+const ctxEdit     = $('ctx-edit');
+const ctxDelete   = $('ctx-delete');
+const ctxDividerDel = $('ctx-divider-del');
+const quickReact  = $('quick-react');
+const editBar     = $('edit-bar');
+const editCancel  = $('edit-cancel');
+const replyBar    = $('reply-bar');
+const replyCancel = $('reply-cancel');
+const replyToName = $('reply-to-name');
+
+// state for context operations
+let ctxMsg = null;      // current message in context menu
+let editingMsgId = null;
+let replyingTo = null;  // { id, authorName }
+
+const QUICK_EMOJIS = ['👍','❤️','😂','😮','😢','🔥','✨','💯'];
+
+// close context menu on outside click
+document.addEventListener('click', e => {
+  if (!ctxMenu?.contains(e.target)) ctxMenu?.classList.add('hidden');
+  if (!quickReact?.contains(e.target)) quickReact?.classList.add('hidden');
+  if (!emojiPicker?.contains(e.target) && e.target !== emojiBtn) emojiPicker?.classList.add('hidden');
+});
+
+// right-click on message
+messagesEl.addEventListener('contextmenu', e => {
+  const msgEl = e.target.closest('.message');
+  if (!msgEl) return;
+  e.preventDefault();
+
+  const msgId = msgEl.dataset.msgId;
+  const ch = S.currentChannelId;
+  const msgs = S.messages[ch] || [];
+  ctxMsg = msgs.find(m => m.id === msgId);
+  if (!ctxMsg) return;
+
+  const isOwn = ctxMsg.author.id === S.me?.id;
+
+  // show/hide edit+delete for own messages
+  ctxEdit.style.display = isOwn ? '' : 'none';
+  ctxDelete.style.display = isOwn ? '' : 'none';
+  ctxDividerDel.style.display = isOwn ? '' : 'none';
+
+  // position menu near cursor
+  positionPopup(ctxMenu, e.clientX, e.clientY);
+  ctxMenu.classList.remove('hidden');
+});
+
+function positionPopup(el, x, y) {
+  el.style.left = x + 'px';
+  el.style.top  = y + 'px';
+  el.classList.remove('hidden');
+  // keep inside viewport
+  const r = el.getBoundingClientRect();
+  if (r.right  > window.innerWidth)  el.style.left = (x - r.width)  + 'px';
+  if (r.bottom > window.innerHeight) el.style.top  = (y - r.height) + 'px';
+}
+
+// ── Reply ─────────────────────────────────────────────────────
+ctxReply?.addEventListener('click', () => {
+  if (!ctxMsg) return;
+  ctxMenu.classList.add('hidden');
+  replyingTo = { id: ctxMsg.id, authorName: ctxMsg.author.global_name || ctxMsg.author.username };
+  replyToName.textContent = replyingTo.authorName;
+  replyBar.classList.remove('hidden');
+  messageInput.focus();
+});
+replyCancel?.addEventListener('click', () => {
+  replyingTo = null;
+  replyBar.classList.add('hidden');
+});
+
+// ── Add reaction (quick picker) ────────────────────────────────
+ctxReact?.addEventListener('click', e => {
+  if (!ctxMsg) return;
+  ctxMenu.classList.add('hidden');
+  const msgEl = messagesEl.querySelector(`[data-msg-id="${ctxMsg.id}"]`);
+  if (!msgEl) return;
+
+  quickReact.innerHTML = '';
+  for (const em of QUICK_EMOJIS) {
+    const btn = document.createElement('button');
+    btn.className = 'quick-react-btn';
+    btn.textContent = em;
+    btn.addEventListener('click', async () => {
+      quickReact.classList.add('hidden');
+      await doReact(ctxMsg.id, S.currentChannelId, em);
+    });
+    quickReact.appendChild(btn);
+  }
+  // "more" button opens full emoji picker
+  const more = document.createElement('button');
+  more.className = 'quick-react-more';
+  more.textContent = '+';
+  more.title = 'More emojis';
+  more.addEventListener('click', () => {
+    quickReact.classList.add('hidden');
+    renderEmojiPickerForReact(ctxMsg.id, S.currentChannelId);
+  });
+  quickReact.appendChild(more);
+
+  const rect = msgEl.getBoundingClientRect();
+  positionPopup(quickReact, rect.left + 60, rect.top);
+});
+
+async function doReact(msgId, channelId, emoji) {
+  try {
+    await invoke('add_reaction', { channelId, messageId: msgId, emoji });
+  } catch(e) { console.error('react:', e); }
+}
+
+function renderEmojiPickerForReact(msgId, channelId) {
+  if (!emojiPicker) return;
+  emojiPicker._reactMode = { msgId, channelId };
+  emojiPicker.classList.remove('hidden');
+  renderEmojiPicker(true);
+}
+
+// ── Edit ──────────────────────────────────────────────────────
+ctxEdit?.addEventListener('click', () => {
+  if (!ctxMsg) return;
+  ctxMenu.classList.add('hidden');
+  startEdit(ctxMsg);
+});
+
+function startEdit(msg) {
+  editingMsgId = msg.id;
+  messageInput.value = msg.content;
+  editBar.classList.remove('hidden');
+  replyBar.classList.add('hidden');
+  replyingTo = null;
+  messageInput.focus();
+  messageInput.placeholder = 'Edit message… (Enter to save, Esc to cancel)';
+}
+
+editCancel?.addEventListener('click', cancelEdit);
+function cancelEdit() {
+  editingMsgId = null;
+  messageInput.value = '';
+  editBar.classList.add('hidden');
+  messageInput.placeholder = messageInput.dataset.placeholder || 'Message…';
+}
+
+// ── Delete ────────────────────────────────────────────────────
+ctxDelete?.addEventListener('click', async () => {
+  if (!ctxMsg) return;
+  ctxMenu.classList.add('hidden');
+  if (!confirm('Delete this message?')) return;
+  try {
+    await invoke('delete_message', { channelId: S.currentChannelId, messageId: ctxMsg.id });
+    // remove from local cache immediately
+    if (S.messages[S.currentChannelId]) {
+      S.messages[S.currentChannelId] = S.messages[S.currentChannelId].filter(m => m.id !== ctxMsg.id);
+    }
+    messagesEl.querySelector(`[data-msg-id="${ctxMsg.id}"]`)?.remove();
+  } catch(e) { console.error('delete:', e); }
+});
+
+// ── Hover action buttons ──────────────────────────────────────
+messagesEl.addEventListener('mouseover', e => {
+  const msgEl = e.target.closest('.message');
+  if (!msgEl || msgEl.querySelector('.msg-hover-actions')) return;
+  const msgId = msgEl.dataset.msgId;
+  const msgs = S.messages[S.currentChannelId] || [];
+  const msg = msgs.find(m => m.id === msgId);
+  if (!msg) return;
+
+  const actions = document.createElement('div');
+  actions.className = 'msg-hover-actions';
+
+  // react
+  const reactBtn = document.createElement('button');
+  reactBtn.className = 'msg-action-btn'; reactBtn.title = 'Add reaction'; reactBtn.textContent = '😀';
+  reactBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    ctxMsg = msg;
+    const rect = reactBtn.getBoundingClientRect();
+    quickReact.innerHTML = '';
+    for (const em of QUICK_EMOJIS) {
+      const btn = document.createElement('button');
+      btn.className = 'quick-react-btn'; btn.textContent = em;
+      btn.addEventListener('click', async () => {
+        quickReact.classList.add('hidden');
+        await doReact(msg.id, S.currentChannelId, em);
+      });
+      quickReact.appendChild(btn);
+    }
+    positionPopup(quickReact, rect.left, rect.top - 50);
+  });
+  actions.appendChild(reactBtn);
+
+  // reply
+  const replyBtn = document.createElement('button');
+  replyBtn.className = 'msg-action-btn'; replyBtn.title = 'Reply';
+  replyBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M10 9V5l-7 7 7 7v-4.1c5 0 8.5 1.6 11 5.1-1-5-4-10-11-11z"/></svg>';
+  replyBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    replyingTo = { id: msg.id, authorName: msg.author.global_name || msg.author.username };
+    replyToName.textContent = replyingTo.authorName;
+    replyBar.classList.remove('hidden');
+    messageInput.focus();
+  });
+  actions.appendChild(replyBtn);
+
+  // edit (own messages only)
+  if (msg.author.id === S.me?.id) {
+    const editBtn = document.createElement('button');
+    editBtn.className = 'msg-action-btn'; editBtn.title = 'Edit';
+    editBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>';
+    editBtn.addEventListener('click', e => { e.stopPropagation(); startEdit(msg); });
+    actions.appendChild(editBtn);
+  }
+
+  msgEl.appendChild(actions);
+});
+
+messagesEl.addEventListener('mouseout', e => {
+  const msgEl = e.target.closest('.message');
+  if (msgEl && !msgEl.contains(e.relatedTarget)) {
+    msgEl.querySelector('.msg-hover-actions')?.remove();
+  }
+});
 function onNewMessage(msg) {
   const ch = msg.channel_id;
   if (!S.messages[ch]) S.messages[ch] = [];
@@ -479,11 +704,37 @@ let acQuery = '';
 messageInput.addEventListener('input', handleAutocomplete);
 messageInput.addEventListener('keydown', e => {
   if (!autocomplete || autocomplete.classList.contains('hidden')) {
+    if (e.key === 'Escape' && editingMsgId) { cancelEdit(); return; }
+    if (e.key === 'Escape' && replyingTo) { replyingTo = null; replyBar.classList.add('hidden'); return; }
+
     if (e.key === 'Enter' && !e.shiftKey && S.currentChannelId) {
       const content = messageInput.value.trim();
       if (!content) return;
-      messageInput.value = '';
-      invoke('send_message', { channelId: S.currentChannelId, content }).catch(console.error);
+
+      if (editingMsgId) {
+        // save edit
+        const mid = editingMsgId;
+        cancelEdit();
+        invoke('edit_message', { channelId: S.currentChannelId, messageId: mid, content })
+          .then(updated => {
+            // update local cache
+            const msgs = S.messages[S.currentChannelId];
+            if (msgs) {
+              const idx = msgs.findIndex(m => m.id === mid);
+              if (idx >= 0) { msgs[idx] = updated; renderMessages(S.currentChannelId); }
+            }
+          }).catch(console.error);
+      } else {
+        // normal send (with optional reply)
+        messageInput.value = '';
+        const payload = { channelId: S.currentChannelId, content };
+        if (replyingTo) {
+          payload.messageReference = replyingTo.id;
+          replyingTo = null;
+          replyBar.classList.add('hidden');
+        }
+        invoke(payload.messageReference ? 'send_reply' : 'send_message', payload).catch(console.error);
+      }
     }
     return;
   }

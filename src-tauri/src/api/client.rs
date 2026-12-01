@@ -164,4 +164,40 @@ impl ApiClient {
         self.handle_response(res).await?;
         Ok(())
     }
+
+    /// Edit a message
+    pub async fn edit_message(&self, channel_id: &str, message_id: &str, content: &str) -> Result<Message> {
+        let body = serde_json::json!({ "content": content });
+        let res = self.http
+            .patch(format!("{}/channels/{}/messages/{}", BASE_URL, channel_id, message_id))
+            .header("Authorization", &self.token)
+            .header("Content-Type", "application/json")
+            .json(&body)
+            .send().await?;
+        Ok(serde_json::from_value(self.handle_response(res).await?)?)
+    }
+
+    /// Delete a message
+    pub async fn delete_message(&self, channel_id: &str, message_id: &str) -> Result<()> {
+        let res = self.delete(&format!(
+            "/channels/{}/messages/{}", channel_id, message_id
+        )).send().await?;
+        self.handle_response(res).await?;
+        Ok(())
+    }
+
+    /// Reply to a message
+    pub async fn send_reply(&self, channel_id: &str, content: &str, reply_to_id: &str) -> Result<Message> {
+        let body = serde_json::json!({
+            "content": content,
+            "message_reference": {
+                "message_id": reply_to_id,
+                "channel_id": channel_id,
+                "fail_if_not_exists": false
+            }
+        });
+        let res = self.post(&format!("/channels/{}/messages", channel_id))
+            .json(&body).send().await?;
+        Ok(serde_json::from_value(self.handle_response(res).await?)?)
+    }
 }

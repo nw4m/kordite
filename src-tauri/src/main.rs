@@ -364,6 +364,36 @@ async fn dispatch(cmd: String, args: Value, state: State,
             }).await
         }
 
+        // edit message
+        "edit_message" => {
+            let ch      = s(&args, "channelId")?;
+            let mid     = s(&args, "messageId")?;
+            let content = s(&args, "content")?;
+            api_call(token(), |a| async move {
+                a.edit_message(&ch, &mid, &content).await
+            }).await
+        }
+
+        // delete message
+        "delete_message" => {
+            let ch  = s(&args, "channelId")?;
+            let mid = s(&args, "messageId")?;
+            api_call(token(), |a| async move {
+                a.delete_message(&ch, &mid).await?;
+                Ok(serde_json::Value::Null)
+            }).await
+        }
+
+        // send reply with message reference
+        "send_reply" => {
+            let ch      = s(&args, "channelId")?;
+            let content = s(&args, "content")?;
+            let ref_id  = s(&args, "messageReference")?;
+            api_call(token(), |a| async move {
+                a.send_reply(&ch, &content, &ref_id).await
+            }).await
+        }
+
         other => Err(format!("unknown: {other}")),
     }
 }
