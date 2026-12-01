@@ -24,34 +24,27 @@
 
     <!-- tabs -->
     <div class="login-tabs">
-      <button class="login-tab active" id="tab-email">Email</button>
+      <button class="login-tab active" id="tab-qr">QR Code</button>
       <button class="login-tab" id="tab-token">Token</button>
     </div>
 
-    <!-- Email + Password pane -->
-    <div id="pane-email">
-      <div class="form-group">
-        <label>EMAIL</label>
-        <input type="email" id="email-input" placeholder="you@example.com" autocomplete="email">
+    <!-- QR Code pane -->
+    <div id="pane-qr">
+      <div class="qr-box">
+        <div id="qr-loading" class="qr-loading">
+          <div class="qr-spinner"></div>
+          <p>Generating QR code…</p>
+        </div>
+        <img id="qr-img" class="qr-img hidden" alt="Scan with Discord mobile">
+        <div id="qr-scanned" class="qr-scanned hidden">
+          <img id="qr-user-avatar" class="qr-user-avatar" src="" alt="">
+          <p>Logging in as <strong id="qr-username"></strong></p>
+          <p class="qr-hint">Confirm on your phone</p>
+        </div>
       </div>
-      <div class="form-group">
-        <label>PASSWORD</label>
-        <input type="password" id="pass-input" placeholder="••••••••" autocomplete="current-password">
-      </div>
-      <div id="email-error" class="login-error hidden"></div>
-      <button id="login-email-btn" class="btn-primary">Log In</button>
-    </div>
-
-    <!-- MFA pane (shown after email/pass succeeds but needs 2FA) -->
-    <div id="pane-mfa" class="hidden">
-      <p class="mfa-hint">Two-factor authentication is enabled on your account.<br>Enter your authenticator code:</p>
-      <div class="form-group">
-        <label>AUTHENTICATION CODE</label>
-        <input type="text" id="mfa-input" placeholder="123456"
-               maxlength="6" autocomplete="one-time-code" inputmode="numeric">
-      </div>
-      <div id="mfa-error" class="login-error hidden"></div>
-      <button id="login-mfa-btn" class="btn-primary">Verify</button>
+      <p class="qr-instructions">Open Discord on your phone → scan this code to log in instantly</p>
+      <div id="qr-error" class="login-error hidden"></div>
+      <button id="qr-refresh" class="btn-secondary hidden">Try again</button>
     </div>
 
     <!-- Token pane -->

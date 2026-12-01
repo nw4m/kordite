@@ -16,12 +16,22 @@ const S = {
 // ── DOM ───────────────────────────────────────────────────────
 const $ = id => document.getElementById(id);
 const loginScreen = $('login-screen'), appEl = $('app');
-const tabToken = $('tab-token'), tabEmail = $('tab-email');
-const paneToken = $('pane-token'), paneEmail = $('pane-email'), paneMfa = $('pane-mfa');
-const tokenInput = $('token-input'), loginTokenBtn = $('login-token-btn'), tokenError = $('token-error');
-const emailInput = $('email-input'), passInput = $('pass-input'), loginEmailBtn = $('login-email-btn'), emailError = $('email-error');
-const mfaInput = $('mfa-input'), loginMfaBtn = $('login-mfa-btn'), mfaError = $('mfa-error');
-let mfaTicket = '';
+// ── Login DOM refs ────────────────────────────────────────────
+const tabQr         = $('tab-qr');
+const tabToken      = $('tab-token');
+const paneQr        = $('pane-qr');
+const paneToken     = $('pane-token');
+const qrLoading     = $('qr-loading');
+const qrImg         = $('qr-img');
+const qrScanned     = $('qr-scanned');
+const qrUserAvatar  = $('qr-user-avatar');
+const qrUsername    = $('qr-username');
+const qrError       = $('qr-error');
+const qrRefresh     = $('qr-refresh');
+const tokenInput    = $('token-input');
+const loginTokenBtn = $('login-token-btn');
+const tokenError    = $('token-error');
+
 const guildList = $('guild-list'), homeBtn = $('home-btn');
 const sidebarTitle = $('sidebar-title'), channelList = $('channel-list');
 const userAvatar = $('user-avatar'), userName = $('user-name'), logoutBtn = $('logout-btn');
@@ -37,19 +47,78 @@ async function boot() {
     if (token) { await doLoginWithToken(token); return; }
   } catch(_) {}
   loginScreen.classList.remove('hidden');
+  // start QR automatically
+  startQr();
 }
 
-// ── Login ─────────────────────────────────────────────────────
+// ── QR Login ──────────────────────────────────────────────────
+
+tabQr.addEventListener('click', () => {
+  tabQr.classList.add('active'); tabToken.classList.remove('active');
+  paneQr.classList.remove('hidden'); paneToken.classList.add('hidden');
+});
 tabToken.addEventListener('click', () => {
-  tabToken.classList.add('active'); tabEmail.classList.remove('active');
-  paneToken.classList.remove('hidden'); paneEmail.classList.add('hidden'); paneMfa.classList.add('hidden');
+  tabToken.classList.add('active'); tabQr.classList.remove('active');
+  paneToken.classList.remove('hidden'); paneQr.classList.add('hidden');
 });
-tabEmail.addEventListener('click', () => {
-  tabEmail.classList.add('active'); tabToken.classList.remove('active');
-  paneEmail.classList.remove('hidden'); paneToken.classList.add('hidden'); paneMfa.classList.add('hidden');
-});
-loginTokenBtn.addEventListener('click', () => { const t = tokenInput.value.trim(); if (t) doLoginWithToken(t); });
-tokenInput.addEventListener('keydown', e => { if (e.key === 'Enter') loginTokenBtn.click(); });
+
+// ── QR Login ──────────────────────────────────────────────────
+function startQr() {
+  qrLoading.classList.remove('hidden');
+  qrImg.classList.add('hidden');
+  qrScanned.classList.add('hidden');
+  qrError.classList.add('hidden');
+  qrRefresh.classList.add('hidden');
+
+  // listen for QR events from Rust
+  window.__TAURI__.event.listen('qr_url', e => {
+    qrLoading.classList.add('hidden');
+    qrImg.src = e.payload.qr;
+    qrImg.classList.remove('hidden');
+  });
+
+  window.__TAURI__.event.listen('qr_scanned', e => {
+    qrImg.classList.add('hidden');
+    qrScanned.classList.remove('hidden');
+    qrUsername.textContent = e.payload.username;
+    if (e.payload.avatar) {
+      qrUserAvatar.src = e.payload.avatar;
+      qrUserAvatar.style.display = '';
+    } else {
+      qrUserAvatar.style.display = 'none';
+    }
+  });
+
+  window.__TAURI__.event.listen('qr_token', async e => {
+    const token = e.payload.token;
+    try {
+      S.me = await invoke('login', { token });
+      showApp(); loadInitialData();
+    } catch(err) {
+      showQrError('Login failed: ' + err);
+    }
+  });
+
+  window.__TAURI__.event.listen('qr_error', e => {
+    showQrError(e.payload.message);
+  });
+
+  invoke('start_qr_login').catch(e => showQrError(String(e)));
+}
+
+function showQrError(msg) {
+  qrLoading.classList.add('hidden');
+  qrImg.classList.add('hidden');
+  qrScanned.classList.add('hidden');
+  qrError.textContent = msg;
+  qrError.classList.remove('hidden');
+  qrRefresh.classList.remove('hidden');
+}
+
+qrRefresh?.addEventListener('click', startQr);
+
+loginTokenBtn?.addEventListener('click', () => { const t = tokenInput?.value.trim(); if (t) doLoginWithToken(t); });
+tokenInput?.addEventListener('keydown', e => { if (e.key === 'Enter') loginTokenBtn?.click(); });
 
 async function doLoginWithToken(token) {
   setBusy(loginTokenBtn, true, 'Connecting…');
@@ -64,57 +133,8 @@ async function doLoginWithToken(token) {
   }
 }
 
-loginEmailBtn.addEventListener('click', doEmailLogin);
-passInput.addEventListener('keydown', e => { if (e.key === 'Enter') doEmailLogin(); });
-async function doEmailLogin() {
-  const email = emailInput.value.trim(), pass = passInput.value;
-  if (!email || !pass) return;
-  setBusy(loginEmailBtn, true, 'Logging in…');
-  emailError.classList.add('hidden');
-  try {
-    const token = await invoke('login_email', { email, password: pass });
-    S.me = await invoke('login', { token });
-    showApp(); loadInitialData();
-  } catch(err) {
-    const msg = String(err);
-    if (msg.startsWith('mfa_required:')) {
-      // ticket is embedded in the error: "mfa_required:<ticket>"
-      mfaTicket = msg.slice('mfa_required:'.length);
-      paneEmail.classList.add('hidden');
-      paneMfa.classList.remove('hidden');
-      mfaInput.focus();
-    } else if (msg === 'mfa_required') {
-      // fallback: try to get ticket via raw call
-      try {
-        const r = await invoke('login_email_raw', { email, password: pass });
-        mfaTicket = r.ticket || '';
-      } catch(_) {}
-      paneEmail.classList.add('hidden');
-      paneMfa.classList.remove('hidden');
-      mfaInput.focus();
-    } else {
-      emailError.textContent = msg;
-      emailError.classList.remove('hidden');
-    }
-    setBusy(loginEmailBtn, false, 'Log In');
-  }
-}
-loginMfaBtn.addEventListener('click', doMfaLogin);
-mfaInput.addEventListener('keydown', e => { if (e.key === 'Enter') doMfaLogin(); });
-async function doMfaLogin() {
-  const code = mfaInput.value.trim().replace(/\s/g, '');
-  if (!code) return;
-  setBusy(loginMfaBtn, true, 'Verifying…');
-  mfaError.classList.add('hidden');
-  try {
-    const token = await invoke('login_mfa', { ticket: mfaTicket, code });
-    S.me = await invoke('login', { token });
-    showApp(); loadInitialData();
-  } catch(err) { mfaError.textContent = String(err); mfaError.classList.remove('hidden'); setBusy(loginMfaBtn, false, 'Verify'); }
-}
-
 function showApp() { loginScreen.classList.add('hidden'); appEl.classList.remove('hidden'); }
-function setBusy(btn, busy, label) { btn.disabled = busy; btn.textContent = label; }
+function setBusy(btn, busy, label) { if (!btn) return; btn.disabled = busy; btn.textContent = label; }
 
 async function loadInitialData() {
   try { S.me = await invoke('get_me'); renderUserPanel(); } catch(_) {}

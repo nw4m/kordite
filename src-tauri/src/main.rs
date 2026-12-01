@@ -7,9 +7,11 @@ mod gateway;
 mod models;
 mod session;
 mod updater;
+mod qr_auth;
 
 use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
+use base64::Engine as _;
 use tao::{
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoop, EventLoopBuilder},
@@ -294,6 +296,44 @@ async fn dispatch(cmd: String, args: Value, state: State,
             discord_post_with_fp("https://discord.com/api/v10/auth/login", body, &fingerprint).await
         }
 
+        // start QR login - streams events back via push_tx
+        "start_qr_login" => {
+            let push = _tx.clone();
+            // spawn a thread (not tokio task) for the QR auth since RSA isn't Send
+            std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all().build().unwrap();
+                rt.block_on(async move {
+                    let (ev_tx, mut ev_rx) = tokio::sync::mpsc::channel(8);
+                    tokio::task::spawn_local(async move {
+                        qr_auth::start_qr_auth(ev_tx).await.ok();
+                    });
+                    while let Some(ev) = ev_rx.recv().await {
+                        let js = match ev {
+                            qr_auth::QrEvent::QrUrl(url) => {
+                                let qr_data = make_qr_data_url(&url);
+                                format!("window._korditeEvent('qr_url',{{\"url\":{},\"qr\":{}}})",
+                                    serde_json::to_string(&url).unwrap(),
+                                    serde_json::to_string(&qr_data).unwrap())
+                            }
+                            qr_auth::QrEvent::UserScanned { username, avatar } =>
+                                format!("window._korditeEvent('qr_scanned',{{\"username\":{},\"avatar\":{}}})",
+                                    serde_json::to_string(&username).unwrap(),
+                                    serde_json::to_string(&avatar).unwrap()),
+                            qr_auth::QrEvent::Token(tok) =>
+                                format!("window._korditeEvent('qr_token',{{\"token\":{}}})",
+                                    serde_json::to_string(&tok).unwrap()),
+                            qr_auth::QrEvent::Error(e) =>
+                                format!("window._korditeEvent('qr_error',{{\"message\":{}}})",
+                                    serde_json::to_string(&e).unwrap()),
+                        };
+                        push.lock().unwrap().send(js).ok();
+                    }
+                });
+            });
+            Ok(json!(null))
+        }
+
         "login_mfa" => {
             let (ticket, code) = (s(&args, "ticket")?, s(&args, "code")?);
             let j = discord_post("https://discord.com/api/v10/auth/mfa/totp",
@@ -417,6 +457,21 @@ async fn dispatch(cmd: String, args: Value, state: State,
 
 fn s(args: &Value, key: &str) -> Result<String, String> {
     args[key].as_str().ok_or_else(|| format!("missing {key}")).map(|s| s.to_string())
+}
+
+fn make_qr_data_url(text: &str) -> String {
+    use qrcode::{QrCode, render::svg};
+    let code = match QrCode::new(text.as_bytes()) {
+        Ok(c) => c,
+        Err(_) => return String::new(),
+    };
+    let svg = code.render::<svg::Color>()
+        .min_dimensions(200, 200)
+        .dark_color(svg::Color("#ffffff"))
+        .light_color(svg::Color("#18181b"))
+        .build();
+    let b64 = base64::engine::general_purpose::STANDARD.encode(svg.as_bytes());
+    format!("data:image/svg+xml;base64,{}", b64)
 }
 
 fn base64_decode(s: &str) -> Result<Vec<u8>, String> {

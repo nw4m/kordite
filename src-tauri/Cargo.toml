@@ -26,6 +26,11 @@ flate2           = "1"
 keyring          = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 open             = "5"
 urlencoding      = "2"
+qrcode           = "0.14"
+rsa              = { version = "0.9", features = ["sha2"] }
+base64           = "0.22"
+rand             = "0.8"
+sha2             = "0.10"
 
 # gtk only on Linux (required by wry for GTK WebView)
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd"))'.dependencies]

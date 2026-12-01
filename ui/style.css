@@ -158,6 +158,87 @@ html, body {
   line-height: 1.5;
 }
 
+/* ── QR Code ─────────────────────────────────────────────────── */
+.qr-box {
+  background: var(--bg-mid);
+  border-radius: 12px;
+  width: 220px;
+  height: 220px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+}
+
+.qr-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-dark);
+  font-size: 13px;
+}
+
+.qr-spinner {
+  width: 36px;
+  height: 36px;
+  border: 3px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin .8s linear infinite;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.qr-img {
+  width: 220px;
+  height: 220px;
+  border-radius: 8px;
+}
+
+.qr-scanned {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 16px;
+  text-align: center;
+}
+
+.qr-user-avatar {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.qr-scanned p { color: var(--text-muted); font-size: 14px; }
+.qr-scanned strong { color: var(--text-primary); }
+.qr-hint { font-size: 12px; color: var(--text-dark); }
+
+.qr-instructions {
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-dark);
+  line-height: 1.5;
+  margin-top: 4px;
+}
+
+.btn-secondary {
+  background: var(--bg-hover);
+  border: none;
+  border-radius: 4px;
+  color: var(--text-primary);
+  cursor: pointer;
+  font-size: 14px;
+  padding: 10px;
+  width: 100%;
+  transition: background .15s;
+}
+.btn-secondary:hover { background: var(--bg-selected); }
+
 .btn-primary {
   background: var(--accent);
   border: none;
